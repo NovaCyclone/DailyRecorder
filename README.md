@@ -1,7 +1,9 @@
 # DailyRecorder
 <p>Android app for recording diaries, routines, bills, etc.</p>
 <p>Download ⬇️⬇️</p>
-<p>https://github.com/NovaCyclone/DailyRecorder/releases/download/v1.0/DailyRecorder-1.0-release.apk</p>
+<p>Common version: https://github.com/NovaCyclone/DailyRecorder/releases/download/v1.0/DailyRecorder-1.0-release.apk</p>
+<p>Debug version: https://github.com/NovaCyclone/DailyRecorder/releases/download/v0.4-debug/DailyRecorderDebugVersion0.4.apk</p>
+<p>What's special for Debug version: you can customize Fortune and then pack them in a new APK as a gift to someone. It is not open-sourced above.</p>
 <p>Guidance in Chinese ⬇️⬇️ (This document is copied from the guidance document in app.)</p>
 
 ## 目录
@@ -17,8 +19,8 @@
 - [7. 长笔记](#7-长笔记)
 - [8. 重要事件](#8-重要事件)
 - [9. 记背](#9-记背)
-- [10. 抽签](#10-抽签)
-- [11. 自定义抽签](#11-自定义抽签)
+- [10. 抽签](#10-抽签)（仅Debug version）
+- [11. 自定义抽签](#11-自定义抽签)（仅Debug version）
 - [12. 外观设置](#12-外观设置)
 - [13. 密码与隐私](#13-密码与隐私)
 - [14. 主页布局](#14-主页布局)
