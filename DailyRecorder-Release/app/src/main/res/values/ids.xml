@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Tags used by MutedTextStyler to track secondary-gray text. -->
+    <item name="tag_muted_text" type="id" />
+    <item name="tag_muted_hint" type="id" />
+</resources>

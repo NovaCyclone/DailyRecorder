@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    tools:ignore="AlwaysShowAction">
+
+    <!-- Left to right: 搜索, 编辑, 开始背诵, 新建.
+         新建 is the right-most action (first from the right). -->
+    <item
+        android:id="@+id/action_search"
+        android:icon="@drawable/ic_search"
+        android:title="@string/remember_search_title"
+        app:showAsAction="always" />
+
+    <item
+        android:id="@+id/action_edit"
+        android:icon="@drawable/ic_edit"
+        android:title="@string/action_edit"
+        app:showAsAction="always" />
+
+    <item
+        android:id="@+id/action_recite"
+        android:icon="@drawable/ic_book_open"
+        android:title="@string/remember_start_recite"
+        app:showAsAction="always" />
+
+    <item
+        android:id="@+id/action_new"
+        android:icon="@drawable/ic_add"
+        android:title="@string/action_new"
+        app:showAsAction="always" />
+</menu>

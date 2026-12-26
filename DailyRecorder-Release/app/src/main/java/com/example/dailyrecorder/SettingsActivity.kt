@@ -1,0 +1,353 @@
+package com.example.dailyrecorder
+
+import android.content.Intent
+import android.content.res.ColorStateList
+import android.net.Uri
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.graphics.ColorUtils
+import androidx.core.widget.ImageViewCompat
+import com.example.dailyrecorder.alarm.ScheduleAlarmScheduler
+import com.example.dailyrecorder.data.BackupManager
+import com.example.dailyrecorder.data.GuidanceStore
+import com.example.dailyrecorder.databinding.ActivitySettingsBinding
+import com.example.dailyrecorder.ui.AppearanceCards
+import com.example.dailyrecorder.ui.BackgroundUi
+import com.example.dailyrecorder.ui.BaseActivity
+import com.example.dailyrecorder.ui.LanguageHelper
+import com.example.dailyrecorder.ui.ThemeUi
+import com.example.dailyrecorder.widget.ScheduleWidgetUpdater
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+
+class SettingsActivity : BaseActivity() {
+
+    private lateinit var binding: ActivitySettingsBinding
+    private var backupRunning = false
+
+    private val exportBackupLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri != null) {
+            performExport(uri)
+        }
+    }
+
+    private val importBackupLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            confirmImport(uri)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        binding = ActivitySettingsBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+        applyEdgeToEdge(binding.contentRoot, binding.appBar)
+
+        setupToolbar()
+        reorderSettingsRows()
+        applyAppearance()
+
+        binding.appearanceRow.setOnClickListener {
+            startActivity(Intent(this, AppearanceSettingsActivity::class.java))
+        }
+        binding.widgetSettingsRow.setOnClickListener {
+            startActivity(Intent(this, WidgetSettingsActivity::class.java))
+        }
+        binding.homeLayoutRow.setOnClickListener {
+            startActivity(Intent(this, HomeLayoutActivity::class.java))
+        }
+        binding.languageRow.setOnClickListener {
+            showLanguageDialog()
+        }
+        binding.backupRow.setOnClickListener {
+            showBackupDialog()
+        }
+        binding.clearDataRow.setOnClickListener {
+            showClearDataDialog()
+        }
+        binding.tutorialRow.setOnClickListener {
+            openTutorial()
+        }
+        updateLanguageSubtitle()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applyAppearance()
+        updateLanguageSubtitle()
+        BackgroundUi.apply(this, binding.backgroundImage, binding.backgroundScrim)
+    }
+
+    private fun setupToolbar() {
+        binding.toolbar.setNavigationIcon(R.drawable.ic_arrow_back)
+        binding.toolbar.setNavigationContentDescription(R.string.action_back)
+        binding.toolbar.setNavigationOnClickListener { finish() }
+    }
+
+    private fun applyAppearance() {
+        ThemeUi.apply(this, binding.appBar, binding.toolbar)
+
+        val cardColor = AppearanceCards.cardColor(this)
+        val stroke = AppearanceCards.borderColor(this)
+        val content = AppearanceCards.contentColor(this)
+        val secondary = AppearanceCards.mutedContentColor(this)
+        val muted = ColorUtils.setAlphaComponent(content, 0x99)
+        val ripple = ColorStateList.valueOf(ColorUtils.setAlphaComponent(content, 0x33))
+
+        listOf(
+            binding.appearanceRow,
+            binding.widgetSettingsRow,
+            binding.homeLayoutRow,
+            binding.languageRow,
+            binding.backupRow,
+            binding.clearDataRow,
+            binding.tutorialRow
+        ).forEach { card ->
+            card.setCardBackgroundColor(cardColor)
+            card.setStrokeColor(stroke)
+            card.setRippleColor(ripple)
+        }
+
+        binding.appearanceTitle.setTextColor(content)
+        binding.appearanceSubtitle.setTextColor(secondary)
+        binding.widgetSettingsTitle.setTextColor(content)
+        binding.widgetSettingsSubtitle.setTextColor(secondary)
+        binding.homeLayoutTitle.setTextColor(content)
+        binding.homeLayoutSubtitle.setTextColor(secondary)
+        binding.languageTitle.setTextColor(content)
+        binding.languageSubtitle.setTextColor(secondary)
+        binding.backupTitle.setTextColor(content)
+        binding.backupSubtitle.setTextColor(secondary)
+        binding.clearDataTitle.setTextColor(content)
+        binding.clearDataSubtitle.setTextColor(secondary)
+        binding.tutorialTitle.setTextColor(content)
+        binding.tutorialSubtitle.setTextColor(secondary)
+
+        ImageViewCompat.setImageTintList(
+            binding.appearanceChevron,
+            ColorStateList.valueOf(muted)
+        )
+        ImageViewCompat.setImageTintList(
+            binding.widgetSettingsChevron,
+            ColorStateList.valueOf(muted)
+        )
+        ImageViewCompat.setImageTintList(
+            binding.homeLayoutChevron,
+            ColorStateList.valueOf(muted)
+        )
+        ImageViewCompat.setImageTintList(
+            binding.languageChevron,
+            ColorStateList.valueOf(muted)
+        )
+        ImageViewCompat.setImageTintList(
+            binding.backupChevron,
+            ColorStateList.valueOf(muted)
+        )
+        ImageViewCompat.setImageTintList(
+            binding.clearDataChevron,
+            ColorStateList.valueOf(muted)
+        )
+        ImageViewCompat.setImageTintList(
+            binding.tutorialChevron,
+            ColorStateList.valueOf(muted)
+        )
+    }
+
+    private fun reorderSettingsRows() {
+        val order = listOf(
+            binding.appearanceRow,
+            binding.widgetSettingsRow,
+            binding.homeLayoutRow,
+            binding.languageRow,
+            binding.backupRow,
+            binding.clearDataRow,
+            binding.tutorialRow
+        )
+        val parent = binding.settingsList
+        order.forEach { row ->
+            parent.removeView(row)
+            parent.addView(row)
+        }
+    }
+
+    private fun updateLanguageSubtitle() {
+        binding.languageSubtitle.setText(
+            if (LanguageHelper.currentLanguage(this) == LanguageHelper.ENGLISH) {
+                R.string.language_english
+            } else {
+                R.string.language_chinese
+            }
+        )
+    }
+
+    private fun showLanguageDialog() {
+        val current = LanguageHelper.currentLanguage(this)
+        val options = arrayOf(
+            getString(R.string.language_chinese),
+            getString(R.string.language_english)
+        )
+        val checked = if (current == LanguageHelper.ENGLISH) 1 else 0
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.language_dialog_title)
+            .setSingleChoiceItems(options, checked) { dialog, which ->
+                dialog.dismiss()
+                val target = if (which == 0) {
+                    LanguageHelper.CHINESE
+                } else {
+                    LanguageHelper.ENGLISH
+                }
+                if (target != current) {
+                    LanguageHelper.applyLanguage(target)
+                }
+            }
+            .setNegativeButton(R.string.dialog_cancel, null)
+            .show()
+    }
+
+    private fun showClearDataDialog() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.clear_data_dialog_title)
+            .setMessage(R.string.clear_data_dialog_message)
+            .setPositiveButton(R.string.clear_data_confirm) { _, _ ->
+                clearData()
+            }
+            .setNegativeButton(R.string.dialog_cancel, null)
+            .show()
+    }
+
+    private fun clearData() {
+        if (backupRunning) {
+            toast(R.string.backup_running)
+            return
+        }
+        backupRunning = true
+        Thread {
+            val success = BackupManager.clearData(this)
+            runOnUiThread {
+                backupRunning = false
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (success) {
+                    ScheduleAlarmScheduler.sync(this)
+                    ScheduleWidgetUpdater.updateAll(this)
+                }
+                toast(
+                    if (success) R.string.clear_data_success
+                    else R.string.clear_data_failed
+                )
+            }
+        }.start()
+    }
+
+    private fun showBackupDialog() {
+        val options = arrayOf(
+            getString(R.string.backup_export_option),
+            getString(R.string.backup_import_option)
+        )
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.backup_dialog_title)
+            .setItems(options) { _, which ->
+                if (backupRunning) {
+                    toast(R.string.backup_running)
+                    return@setItems
+                }
+                if (which == 0) {
+                    exportBackupLauncher.launch(BackupManager.defaultFileName())
+                } else {
+                    importBackupLauncher.launch(
+                        arrayOf(
+                            "application/zip",
+                            "application/x-zip-compressed",
+                            "application/octet-stream",
+                            "*/*"
+                        )
+                    )
+                }
+            }
+            .setNegativeButton(R.string.dialog_cancel, null)
+            .show()
+    }
+
+    private fun confirmImport(uri: Uri) {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.backup_import_confirm_title)
+            .setMessage(R.string.backup_import_confirm_message)
+            .setPositiveButton(R.string.backup_import_confirm) { _, _ ->
+                performImport(uri)
+            }
+            .setNegativeButton(R.string.dialog_cancel, null)
+            .show()
+    }
+
+    private fun performExport(uri: Uri) {
+        if (backupRunning) {
+            toast(R.string.backup_running)
+            return
+        }
+        backupRunning = true
+        toast(R.string.backup_exporting)
+        Thread {
+            val success = runCatching {
+                contentResolver.openOutputStream(uri)?.use { output ->
+                    BackupManager.export(this, output)
+                } ?: false
+            }.getOrDefault(false)
+
+            runOnUiThread {
+                backupRunning = false
+                if (!isFinishing && !isDestroyed) {
+                    toast(
+                        if (success) R.string.backup_exported
+                        else R.string.backup_export_failed
+                    )
+                }
+            }
+        }.start()
+    }
+
+    private fun performImport(uri: Uri) {
+        if (backupRunning) {
+            toast(R.string.backup_running)
+            return
+        }
+        backupRunning = true
+        toast(R.string.backup_importing)
+        Thread {
+            val result = runCatching {
+                contentResolver.openInputStream(uri)?.use { input ->
+                    BackupManager.importBackup(this, input)
+                } ?: BackupManager.ImportResult.FAILED
+            }.getOrDefault(BackupManager.ImportResult.FAILED)
+
+            runOnUiThread {
+                backupRunning = false
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                when (result) {
+                    BackupManager.ImportResult.SUCCESS -> {
+                        ScheduleAlarmScheduler.sync(this)
+                        ScheduleWidgetUpdater.updateAll(this)
+                        toast(R.string.backup_imported)
+                    }
+                    BackupManager.ImportResult.EMPTY -> toast(R.string.backup_import_empty)
+                    BackupManager.ImportResult.FAILED -> toast(R.string.backup_import_failed)
+                }
+            }
+        }.start()
+    }
+
+    private fun toast(messageRes: Int) {
+        Toast.makeText(this, messageRes, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun openTutorial() {
+        val file = GuidanceStore.from(this).ensure()
+        if (file == null) {
+            Toast.makeText(this, R.string.guidance_failed, Toast.LENGTH_SHORT).show()
+            return
+        }
+        startActivity(Intent(this, TutorialActivity::class.java))
+    }
+}

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <item
+        android:id="@+id/action_export_preset"
+        android:icon="@drawable/ic_save"
+        android:title="@string/preset_export_title"
+        app:showAsAction="always" />
+
+    <item
+        android:id="@+id/action_new_logic"
+        android:icon="@drawable/ic_add"
+        android:title="@string/custom_fortune_new_logic"
+        app:showAsAction="always" />
+</menu>

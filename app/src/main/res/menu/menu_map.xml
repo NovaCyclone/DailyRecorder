@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    tools:ignore="AlwaysShowAction">
+
+    <item
+        android:id="@+id/action_route"
+        android:icon="@drawable/ic_hiking"
+        android:title="@string/route_title"
+        app:showAsAction="always" />
+
+    <item
+        android:id="@+id/action_view"
+        android:icon="@drawable/ic_list"
+        android:title="@string/map_view_title"
+        app:showAsAction="always" />
+
+    <item
+        android:id="@+id/action_check_in"
+        android:icon="@drawable/ic_add"
+        android:title="@string/action_check_in"
+        app:showAsAction="always" />
+</menu>

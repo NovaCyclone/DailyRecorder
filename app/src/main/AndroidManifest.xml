@@ -1,0 +1,460 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+
+    <!-- Alarm events: notifications, exact delivery, reboot recovery, ringing. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- Lets the alarm receiver open the ringing screen from the background. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission
+        android:name="android.permission.SCHEDULE_EXACT_ALARM"
+        android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+
+    <!-- Wi-Fi scanning is not needed for the map screen. -->
+    <uses-permission
+        android:name="android.permission.ACCESS_WIFI_STATE"
+        tools:node="remove" />
+
+    <application
+        android:name=".DailyRecorderApplication"
+        android:allowBackup="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:localeConfig="@xml/locales_config"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.DailyRecorder"
+        tools:targetApi="33">
+
+        <activity
+            android:name=".LaunchActivity"
+            android:exported="true"
+            android:resizeableActivity="true"
+            android:theme="@style/Theme.DailyRecorder">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="false"
+            android:label="@string/diary_title"
+            android:parentActivityName=".LaunchActivity"
+            android:resizeableActivity="true"
+            android:theme="@style/Theme.DailyRecorder"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".CategoryDiariesActivity"
+            android:exported="false"
+            android:label="@string/diary_title"
+            android:parentActivityName=".MainActivity"
+            android:theme="@style/Theme.DailyRecorder" />
+
+        <activity
+            android:name=".CategoryNotesActivity"
+            android:exported="false"
+            android:label="@string/long_note_title"
+            android:parentActivityName=".LongNotesActivity"
+            android:theme="@style/Theme.DailyRecorder" />
+
+        <activity
+            android:name=".MoodChartActivity"
+            android:exported="false"
+            android:label="@string/mood_chart_title"
+            android:parentActivityName=".MainActivity"
+            android:theme="@style/Theme.DailyRecorder" />
+
+        <activity
+            android:name=".ScheduleActivity"
+            android:exported="false"
+            android:label="@string/schedule_title"
+            android:parentActivityName=".LaunchActivity"
+            android:theme="@style/Theme.DailyRecorder" />
+
+        <activity
+            android:name=".MapActivity"
+            android:exported="false"
+            android:label="@string/map_title"
+            android:parentActivityName=".LaunchActivity"
+            android:theme="@style/Theme.DailyRecorder" />
+
+        <activity
+            android:name=".RouteDetailActivity"
+            android:exported="false"
+            android:label="@string/route_title"
+            android:parentActivityName=".MapActivity"
+            android:theme="@style/Theme.DailyRecorder" />
+
+        <activity
+            android:name=".LongNotesActivity"
+            android:exported="false"
+            android:label="@string/long_note_title"
+            android:parentActivityName=".LaunchActivity"
+            android:theme="@style/Theme.DailyRecorder"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".LongNoteActivity"
+            android:exported="false"
+            android:label="@string/long_note_title"
+            android:parentActivityName=".LongNotesActivity"
+            android:theme="@style/Theme.DailyRecorder"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".ImportantEventsActivity"
+            android:exported="false"
+            android:label="@string/important_event_title"
+            android:parentActivityName=".LaunchActivity"
+            android:theme="@style/Theme.DailyRecorder" />
+
+        <activity
+            android:name=".ImportantEventSearchActivity"
+            android:exported="false"
+            android:label="@string/important_event_search_title"
+            android:parentActivityName=".ImportantEventsActivity"
+            android:theme="@style/Theme.DailyRecorder" />
+
+        <activity
+            android:name=".ImportantEventEditActivity"
+            android:exported="false"
+            android:label="@string/important_event_title"
+            android:parentActivityName=".ImportantEventsActivity"
+            android:theme="@style/Theme.DailyRecorder"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".ImportantEventOccurrenceEditActivity"
+            android:exported="false"
+            android:label="@string/important_event_title"
+            android:parentActivityName=".DiaryActivity"
+            android:theme="@style/Theme.DailyRecorder"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".RememberActivity"
+            android:exported="false"
+            android:label="@string/remember_title"
+            android:parentActivityName=".LaunchActivity"
+            android:theme="@style/Theme.DailyRecorder" />
+
+        <activity
+            android:name=".RememberDetailActivity"
+            android:exported="false"
+            android:label="@string/remember_title"
+            android:parentActivityName=".RememberActivity"
+            android:theme="@style/Theme.DailyRecorder" />
+
+        <activity
+            android:name=".RememberEditActivity"
+            android:exported="false"
+            android:label="@string/remember_title"
+            android:parentActivityName=".RememberActivity"
+            android:theme="@style/Theme.DailyRecorder"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".RememberDataEditActivity"
+            android:exported="false"
+            android:label="@string/remember_new_data_title"
+            android:parentActivityName=".RememberDetailActivity"
+            android:theme="@style/Theme.DailyRecorder"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".RememberDataDetailActivity"
+            android:exported="false"
+            android:label="@string/remember_data_detail_title"
+            android:parentActivityName=".RememberDetailActivity"
+            android:theme="@style/Theme.DailyRecorder" />
+
+        <activity
+            android:name=".RememberSearchActivity"
+            android:exported="false"
+            android:label="@string/remember_search_title"
+            android:parentActivityName=".RememberDetailActivity"
+            android:theme="@style/Theme.DailyRecorder"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".RememberReciteActivity"
+            android:exported="false"
+            android:label="@string/remember_recite_title"
+            android:parentActivityName=".RememberDetailActivity"
+            android:theme="@style/Theme.DailyRecorder" />
+
+        <activity
+            android:name=".AccountingActivity"
+            android:exported="false"
+            android:label="@string/accounting_title"
+            android:parentActivityName=".LaunchActivity"
+            android:theme="@style/Theme.DailyRecorder"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".AccountingCategoryActivity"
+            android:exported="false"
+            android:label="@string/accounting_categories"
+            android:parentActivityName=".AccountingActivity"
+            android:theme="@style/Theme.DailyRecorder" />
+
+        <activity
+            android:name=".AccountingCalendarActivity"
+            android:exported="false"
+            android:label="@string/accounting_calendar_title"
+            android:parentActivityName=".AccountingActivity"
+            android:theme="@style/Theme.DailyRecorder" />
+
+        <activity
+            android:name=".AccountingChartActivity"
+            android:exported="false"
+            android:label="@string/accounting_chart"
+            android:parentActivityName=".AccountingActivity"
+            android:theme="@style/Theme.DailyRecorder" />
+
+        <activity
+            android:name=".AccountingEditActivity"
+            android:exported="false"
+            android:label="@string/accounting_title"
+            android:parentActivityName=".AccountingActivity"
+            android:theme="@style/Theme.DailyRecorder"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".CheckInActivity"
+            android:exported="false"
+            android:label="@string/check_in_title"
+            android:parentActivityName=".MapActivity"
+            android:theme="@style/Theme.DailyRecorder"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".CheckInLocationActivity"
+            android:exported="false"
+            android:label="@string/check_in_location_title"
+            android:parentActivityName=".CheckInActivity"
+            android:theme="@style/Theme.DailyRecorder" />
+
+        <activity
+            android:name=".EventEditActivity"
+            android:exported="false"
+            android:label="@string/event_new_title"
+            android:parentActivityName=".ScheduleActivity"
+            android:theme="@style/Theme.DailyRecorder"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".CalendarActivity"
+            android:exported="false"
+            android:label="@string/calendar_title"
+            android:parentActivityName=".MainActivity"
+            android:theme="@style/Theme.DailyRecorder" />
+
+        <activity
+            android:name=".AlarmRingingActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:label="@string/alarm_screen_title"
+            android:launchMode="singleTop"
+            android:showWhenLocked="true"
+            android:theme="@style/Theme.DailyRecorder.Alarm"
+            android:turnScreenOn="true"
+            tools:targetApi="27" />
+
+        <receiver
+            android:name=".alarm.ScheduleAlarmReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
+        <activity
+            android:name=".DiaryActivity"
+            android:exported="false"
+            android:label="@string/diary_title"
+            android:parentActivityName=".MainActivity"
+            android:theme="@style/Theme.DailyRecorder"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".FortuneActivity"
+            android:exported="false"
+            android:label="@string/fortune_title"
+            android:parentActivityName=".MainActivity"
+            android:theme="@style/Theme.DailyRecorder" />
+
+        <activity
+            android:name=".ForgotPasswordActivity"
+            android:exported="false"
+            android:label="@string/forgot_title"
+            android:parentActivityName=".PinActivity"
+            android:theme="@style/Theme.DailyRecorder"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".RecoveryQuestionsActivity"
+            android:exported="false"
+            android:label="@string/recovery_questions_title"
+            android:parentActivityName=".PasswordSettingsActivity"
+            android:theme="@style/Theme.DailyRecorder"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".PinActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:theme="@style/Theme.DailyRecorder"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".PasswordSettingsActivity"
+            android:exported="false"
+            android:label="@string/settings_security_title"
+            android:parentActivityName=".SettingsActivity"
+            android:theme="@style/Theme.DailyRecorder"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".SettingsActivity"
+            android:exported="false"
+            android:label="@string/settings_title"
+            android:parentActivityName=".LaunchActivity"
+            android:theme="@style/Theme.DailyRecorder" />
+
+        <activity
+            android:name=".CustomFortuneActivity"
+            android:exported="false"
+            android:label="@string/custom_fortune_title"
+            android:parentActivityName=".SettingsActivity"
+            android:theme="@style/Theme.DailyRecorder" />
+
+        <activity
+            android:name=".FortuneLogicActivity"
+            android:exported="false"
+            android:label="@string/fortune_logic_title"
+            android:parentActivityName=".CustomFortuneActivity"
+            android:theme="@style/Theme.DailyRecorder"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".HomeLayoutActivity"
+            android:exported="false"
+            android:label="@string/home_layout_title"
+            android:parentActivityName=".SettingsActivity"
+            android:theme="@style/Theme.DailyRecorder" />
+
+        <activity
+            android:name=".AppearanceSettingsActivity"
+            android:exported="false"
+            android:label="@string/appearance_title"
+            android:parentActivityName=".SettingsActivity"
+            android:theme="@style/Theme.DailyRecorder" />
+
+        <activity
+            android:name=".WidgetSettingsActivity"
+            android:exported="false"
+            android:label="@string/widget_settings_title"
+            android:parentActivityName=".SettingsActivity"
+            android:theme="@style/Theme.DailyRecorder" />
+
+        <activity
+            android:name=".TutorialActivity"
+            android:exported="false"
+            android:label="@string/settings_tutorial_title"
+            android:parentActivityName=".SettingsActivity"
+            android:theme="@style/Theme.DailyRecorder" />
+
+        <receiver
+            android:name=".widget.ScheduleWidgetRefreshReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".widget.ScheduleWidget2x2Provider"
+            android:exported="false"
+            android:label="@string/widget_2x2_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/schedule_widget_2x2_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.ScheduleWidget2x3Provider"
+            android:exported="false"
+            android:label="@string/widget_2x3_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/schedule_widget_2x3_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.ScheduleWidget4x2Provider"
+            android:exported="false"
+            android:label="@string/widget_4x2_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/schedule_widget_4x2_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.ScheduleWidget4x3Provider"
+            android:exported="false"
+            android:label="@string/widget_4x3_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/schedule_widget_4x3_info" />
+        </receiver>
+
+        <service
+            android:name="androidx.appcompat.app.AppLocalesMetadataHolderService"
+            android:enabled="false"
+            android:exported="false">
+            <meta-data
+                android:name="autoStoreLocales"
+                android:value="true" />
+        </service>
+    </application>
+
+</manifest>
