@@ -3,9 +3,6 @@
 <p>Download ⬇️⬇️</p>
 <p>https://github.com/NovaCyclone/DailyRecorder/releases/download/v1.0/DailyRecorder-1.0-release.apk</p>
 <p>Guidance in Chinese ⬇️⬇️ (This document is copied from the guidance document in app.)</p>
-# 使用说明
-
-《每日记录》把每天的文字、安排、足迹和开销放在同一个主页里。下面按功能分成 19 个小教程，第一次使用可以顺序读，也可以只看需要的部分。
 
 ## 目录
 
