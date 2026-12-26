@@ -10,15 +10,18 @@ import androidx.recyclerview.widget.RecyclerView
 import com.example.dailyrecorder.R
 import com.example.dailyrecorder.data.DiaryDates
 import com.example.dailyrecorder.data.DiaryEntry
+import com.example.dailyrecorder.data.DiaryLockState
+import com.example.dailyrecorder.data.NoteCategoryRef
 import com.example.dailyrecorder.databinding.ItemDiaryBinding
 
 class DiaryAdapter(
+    private val categoryResolver: (NoteCategoryRef?) -> CategoryBadge? = { null },
     private val onOpen: (DiaryEntry) -> Unit
 ) : ListAdapter<DiaryEntry, DiaryAdapter.DiaryViewHolder>(DiaryDiff) {
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): DiaryViewHolder {
         val binding = ItemDiaryBinding.inflate(LayoutInflater.from(parent.context), parent, false)
-        return DiaryViewHolder(binding, onOpen)
+        return DiaryViewHolder(binding, onOpen, categoryResolver)
     }
 
     override fun onBindViewHolder(holder: DiaryViewHolder, position: Int) {
@@ -27,7 +30,8 @@ class DiaryAdapter(
 
     class DiaryViewHolder(
         private val binding: ItemDiaryBinding,
-        private val onOpen: (DiaryEntry) -> Unit
+        private val onOpen: (DiaryEntry) -> Unit,
+        private val categoryResolver: (NoteCategoryRef?) -> CategoryBadge?
     ) : RecyclerView.ViewHolder(binding.root) {
 
         private var entry: DiaryEntry? = null
@@ -54,11 +58,28 @@ class DiaryAdapter(
             binding.wordCount.setTextColor(AppearanceCards.mutedContentColor(context))
             binding.title.text = item.title
             binding.title.isVisible = item.hasTitle
-            binding.wordCount.text = context.resources.getQuantityString(
-                R.plurals.word_count,
-                item.wordCount,
-                item.wordCount
+            binding.lockIcon.isVisible = item.security != DiaryLockState.NORMAL
+            binding.lockIcon.setImageResource(
+                if (item.security == DiaryLockState.HIDDEN) {
+                    R.drawable.ic_eye_off
+                } else {
+                    R.drawable.ic_lock
+                }
             )
+            binding.lockIcon.contentDescription = if (item.security == DiaryLockState.HIDDEN) {
+                context.getString(R.string.diary_hidden_content_description)
+            } else {
+                context.getString(R.string.diary_locked_content_description)
+            }
+            binding.wordCount.text = when (item.security) {
+                DiaryLockState.LOCKED -> context.getString(R.string.diary_locked_word_count)
+                DiaryLockState.HIDDEN -> context.getString(R.string.diary_hidden_word_count)
+                DiaryLockState.NORMAL -> context.resources.getQuantityString(
+                    R.plurals.word_count,
+                    item.wordCount,
+                    item.wordCount
+                )
+            }
             binding.root.contentDescription = if (item.hasTitle) {
                 context.resources.getQuantityString(
                     R.plurals.diary_item_content_description,
@@ -74,6 +95,14 @@ class DiaryAdapter(
                     item.displayDate,
                     item.wordCount
                 )
+            }
+            val category = categoryResolver(item.category)
+            binding.categoryRow.isVisible = category != null
+            if (category != null) {
+                binding.categoryName.setTextColor(AppearanceCards.mutedContentColor(context))
+                binding.categoryName.text = category.name
+                binding.categoryDot.backgroundTintList =
+                    ColorStateList.valueOf(category.color)
             }
         }
     }

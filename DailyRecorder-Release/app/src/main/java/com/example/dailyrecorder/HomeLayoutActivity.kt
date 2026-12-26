@@ -12,6 +12,7 @@ import com.example.dailyrecorder.ui.AppearanceCards
 import com.example.dailyrecorder.ui.AppearanceColors
 import com.example.dailyrecorder.ui.BackgroundUi
 import com.example.dailyrecorder.ui.BaseActivity
+import com.example.dailyrecorder.ui.HomeGridMode
 import com.example.dailyrecorder.ui.ThemePalette
 import com.example.dailyrecorder.ui.ThemeUi
 import com.google.android.material.chip.Chip
@@ -34,6 +35,12 @@ class HomeLayoutActivity : BaseActivity() {
         setContentView(binding.root)
         applyEdgeToEdge(binding.contentRoot, binding.appBar)
 
+        if (HomeGridMode.isAdaptive(this)) {
+            toast(R.string.home_layout_unavailable)
+            finish()
+            return
+        }
+
         val stored = HomeLayoutStore.load(this)
         selectedEntries.addAll(stored.entries)
         regions.addAll(stored.regions)
@@ -44,14 +51,19 @@ class HomeLayoutActivity : BaseActivity() {
         setupEditors()
         setupStyleControls()
         applyAppearance()
-        BackgroundUi.apply(this, binding.backgroundImage, binding.backgroundScrim)
+        BackgroundUi.applyEditorBackground(this, binding.backgroundImage, binding.backgroundScrim)
         refreshEditors()
     }
 
     override fun onResume() {
         super.onResume()
+        if (HomeGridMode.isAdaptive(this)) {
+            toast(R.string.home_layout_unavailable)
+            finish()
+            return
+        }
         applyAppearance()
-        BackgroundUi.apply(this, binding.backgroundImage, binding.backgroundScrim)
+        BackgroundUi.applyEditorBackground(this, binding.backgroundImage, binding.backgroundScrim)
     }
 
     private fun setupToolbar() {

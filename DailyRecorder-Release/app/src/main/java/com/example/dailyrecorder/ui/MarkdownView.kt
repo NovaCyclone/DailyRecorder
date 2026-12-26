@@ -1,6 +1,7 @@
 package com.example.dailyrecorder.ui
 
 import android.content.Context
+import android.graphics.Rect
 import android.graphics.Typeface
 import androidx.core.net.toUri
 import android.text.method.LinkMovementMethod
@@ -12,8 +13,10 @@ import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import androidx.core.widget.NestedScrollView
 import com.example.dailyrecorder.R
 import com.example.dailyrecorder.data.BitmapDecoder
 import com.example.dailyrecorder.markdown.MarkdownBlock
@@ -40,12 +43,16 @@ class MarkdownView @JvmOverloads constructor(
     defStyleAttr: Int = 0
 ) : LinearLayout(context, attrs, defStyleAttr) {
 
+    /** Heading views by anchor, so `[目录](#目录)` style links can jump to them. */
+    private val anchorViews = mutableMapOf<String, View>()
+
     init {
         orientation = VERTICAL
     }
 
     fun render(markdown: String, baseDirectory: File?) {
         removeAllViews()
+        anchorViews.clear()
         val blocks = MarkdownParser.parse(markdown)
         if (blocks.isEmpty()) {
             addView(emptyView())
@@ -64,6 +71,9 @@ class MarkdownView @JvmOverloads constructor(
                 MarkdownBlock.Rule -> ruleView()
             }
             addWithMargin(view, if (index == blocks.lastIndex) 0 else bottomMargin(block))
+            if (block is MarkdownBlock.Heading && block.anchor.isNotEmpty()) {
+                anchorViews[block.anchor] = view
+            }
         }
     }
 
@@ -206,7 +216,7 @@ class MarkdownView @JvmOverloads constructor(
             setTextColor(color)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp)
             setLineSpacing(dp(5).toFloat(), 1f)
-            text = MarkdownSpans.build(context, content, color)
+            text = MarkdownSpans.build(context, content, color, ::scrollToAnchor)
             if (hasLink) {
                 movementMethod = LinkMovementMethod.getInstance()
                 linksClickable = true
@@ -229,6 +239,35 @@ class MarkdownView @JvmOverloads constructor(
             is MarkdownInline.Strikethrough -> containsLink(node.content)
             else -> false
         }
+    }
+
+    /**
+     * Scrolls the enclosing page to the heading behind [anchor]; this is what
+     * in-page links such as `[返回目录](#目录)` use.
+     */
+    private fun scrollToAnchor(anchor: String) {
+        val target = anchorViews[anchor] ?: return
+        var offset = 0
+        var current: View = target
+        while (true) {
+            val parent = current.parent as? View ?: break
+            offset += current.top
+            if (parent is ScrollView) {
+                parent.smoothScrollTo(0, offset)
+                return
+            }
+            if (parent is NestedScrollView) {
+                parent.smoothScrollTo(0, offset)
+                return
+            }
+            current = parent
+        }
+        // No scroll container above us (for example inside a dialog): let the
+        // framework bring the heading into view.
+        target.requestRectangleOnScreen(
+            Rect(0, 0, target.width, target.height),
+            false
+        )
     }
 
     private fun addWithMargin(view: View, bottomMarginDp: Int) {

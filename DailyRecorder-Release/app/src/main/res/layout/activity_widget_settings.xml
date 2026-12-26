@@ -20,7 +20,7 @@
         android:id="@+id/backgroundScrim"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="@color/background_scrim"
+        android:background="@color/diary_background_scrim"
         android:importantForAccessibility="no"
         android:visibility="gone"
         tools:visibility="visible" />
@@ -301,6 +301,34 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="10dp"
                     android:text="@string/widget_settings_reset_color" />
+
+                <TextView
+                    android:id="@+id/transparencyTitle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="28dp"
+                    android:letterSpacing="0.05"
+                    android:text="@string/widget_settings_transparency_title"
+                    android:textColor="@color/brand_secondary"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/transparencyHint"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="@string/widget_settings_transparency_hint"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp" />
+
+                <com.google.android.material.switchmaterial.SwitchMaterial
+                    android:id="@+id/transparencySwitch"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/widget_settings_transparency_switch"
+                    android:textSize="14sp" />
             </LinearLayout>
         </ScrollView>
     </LinearLayout>

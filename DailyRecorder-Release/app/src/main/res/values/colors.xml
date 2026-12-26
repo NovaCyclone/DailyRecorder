@@ -25,6 +25,7 @@
     <color name="event_label_default">#FF2F5D8A</color>
 
     <color name="white">#FFFFFFFF</color>
+    <color name="star_yellow">#FFFFC107</color>
 
     <color name="widget_surface">#FFFFFFFF</color>
     <color name="widget_title">#FF1F2933</color>

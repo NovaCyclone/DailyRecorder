@@ -3,6 +3,7 @@ package com.example.dailyrecorder.markdown
 import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
+import android.net.Uri
 import androidx.core.net.toUri
 import android.text.Spannable
 import android.text.SpannableStringBuilder
@@ -24,10 +25,11 @@ object MarkdownSpans {
     fun build(
         context: Context,
         nodes: List<MarkdownInline>,
-        textColor: Int
+        textColor: Int,
+        onAnchorClick: ((String) -> Unit)? = null
     ): CharSequence {
         val builder = SpannableStringBuilder()
-        appendNodes(context, builder, nodes, textColor)
+        appendNodes(context, builder, nodes, textColor, onAnchorClick)
         return builder
     }
 
@@ -35,7 +37,8 @@ object MarkdownSpans {
         context: Context,
         builder: SpannableStringBuilder,
         nodes: List<MarkdownInline>,
-        textColor: Int
+        textColor: Int,
+        onAnchorClick: ((String) -> Unit)?
     ) {
         nodes.forEach { node ->
             when (node) {
@@ -43,19 +46,19 @@ object MarkdownSpans {
 
                 is MarkdownInline.Strong -> {
                     val start = builder.length
-                    appendNodes(context, builder, node.content, textColor)
+                    appendNodes(context, builder, node.content, textColor, onAnchorClick)
                     applySpan(builder, StyleSpan(Typeface.BOLD), start)
                 }
 
                 is MarkdownInline.Emphasis -> {
                     val start = builder.length
-                    appendNodes(context, builder, node.content, textColor)
+                    appendNodes(context, builder, node.content, textColor, onAnchorClick)
                     applySpan(builder, StyleSpan(Typeface.ITALIC), start)
                 }
 
                 is MarkdownInline.Strikethrough -> {
                     val start = builder.length
-                    appendNodes(context, builder, node.content, textColor)
+                    appendNodes(context, builder, node.content, textColor, onAnchorClick)
                     applySpan(builder, StrikethroughSpan(), start)
                 }
 
@@ -78,17 +81,20 @@ object MarkdownSpans {
                     if (node.content.isEmpty()) {
                         builder.append(node.url)
                     } else {
-                        appendNodes(context, builder, node.content, textColor)
+                        appendNodes(context, builder, node.content, textColor, onAnchorClick)
                     }
                     if (builder.length > start) {
-                        applySpan(
-                            builder,
-                            MarkdownLinkSpan(
-                                node.url,
-                                ContextCompat.getColor(context, R.color.brand_secondary)
-                            ),
-                            start
-                        )
+                        val color = ContextCompat.getColor(context, R.color.brand_secondary)
+                        val anchor = anchorTarget(node.url)
+                        if (anchor != null && onAnchorClick != null) {
+                            applySpan(
+                                builder,
+                                MarkdownAnchorSpan(anchor, color, onAnchorClick),
+                                start
+                            )
+                        } else {
+                            applySpan(builder, MarkdownLinkSpan(node.url, color), start)
+                        }
                     }
                 }
 
@@ -123,6 +129,30 @@ object MarkdownSpans {
             builder.length,
             Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
         )
+    }
+
+    /** The heading id of an in-page link such as `#目录`, or null for normal links. */
+    private fun anchorTarget(url: String): String? {
+        if (!url.startsWith("#")) return null
+        val raw = url.removePrefix("#")
+        val decoded = runCatching { Uri.decode(raw) }.getOrDefault(raw)
+        return decoded.trim().lowercase().ifEmpty { null }
+    }
+
+    private class MarkdownAnchorSpan(
+        private val anchor: String,
+        private val color: Int,
+        private val onAnchorClick: (String) -> Unit
+    ) : ClickableSpan() {
+
+        override fun updateDrawState(ds: TextPaint) {
+            ds.color = color
+            ds.isUnderlineText = false
+        }
+
+        override fun onClick(widget: View) {
+            onAnchorClick(anchor)
+        }
     }
 
     private class MarkdownLinkSpan(

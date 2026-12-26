@@ -52,6 +52,12 @@ class WidgetSettingsActivity : BaseActivity() {
             rebuildColorSection()
             refreshWidgets()
         }
+        binding.transparencySwitch.isChecked = !WidgetColorStore.isOpaque(this)
+        binding.transparencySwitch.setOnCheckedChangeListener { _, transparent ->
+            WidgetColorStore.setOpaque(this, !transparent)
+            applyWidgetColor()
+            refreshWidgets()
+        }
     }
 
     override fun onResume() {
@@ -59,7 +65,7 @@ class WidgetSettingsActivity : BaseActivity() {
         applyAppearance()
         applyWidgetColor()
         rebuildColorSection()
-        BackgroundUi.apply(this, binding.backgroundImage, binding.backgroundScrim)
+        BackgroundUi.applyEditorBackground(this, binding.backgroundImage, binding.backgroundScrim)
     }
 
     private fun setupToolbar() {
@@ -72,9 +78,14 @@ class WidgetSettingsActivity : BaseActivity() {
         ThemeUi.apply(this, binding.appBar, binding.toolbar)
 
         val titleColor = AppearanceColors.subtitleColor(this)
-        listOf(binding.previewTitle, binding.colorTitle).forEach { title ->
+        listOf(
+            binding.previewTitle,
+            binding.colorTitle,
+            binding.transparencyTitle
+        ).forEach { title ->
             title.setTextColor(titleColor)
         }
+        binding.transparencySwitch.setTextColor(AppearanceCards.contentColor(this))
 
         val themeColor = AppearanceColors.themeColor(this)
         val tint = ColorStateList.valueOf(themeColor)
@@ -95,7 +106,7 @@ class WidgetSettingsActivity : BaseActivity() {
         val secondary = ColorUtils.setAlphaComponent(content, 0xC0)
         val divider = ColorUtils.setAlphaComponent(content, 0x24)
 
-        binding.previewCard.setCardBackgroundColor(color)
+        binding.previewCard.setCardBackgroundColor(WidgetColorStore.displayColor(this))
         binding.previewCard.setStrokeColor(divider)
 
         binding.previewHeader.setTextColor(secondary)

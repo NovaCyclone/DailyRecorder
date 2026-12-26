@@ -6,15 +6,21 @@ import android.content.Intent
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.text.Editable
+import android.text.Spannable
+import android.text.SpannableString
+import android.text.TextUtils
 import android.text.TextWatcher
+import android.text.style.ForegroundColorSpan
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -22,6 +28,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.ActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
@@ -32,23 +39,36 @@ import com.example.dailyrecorder.data.BitmapDecoder
 import com.example.dailyrecorder.data.BorderColorStore
 import com.example.dailyrecorder.data.CardStyleStore
 import com.example.dailyrecorder.data.DiaryDates
+import com.example.dailyrecorder.data.DiaryLockState
 import com.example.dailyrecorder.data.DiaryRepository
 import com.example.dailyrecorder.data.DiaryTag
 import com.example.dailyrecorder.data.EventRepository
 import com.example.dailyrecorder.data.ImageFileTypes
+import com.example.dailyrecorder.data.ImportantEventInstance
+import com.example.dailyrecorder.data.ImportantEventRepository
+import com.example.dailyrecorder.data.ImportantEventValue
+import com.example.dailyrecorder.data.NoteCategoryRef
+import com.example.dailyrecorder.data.NoteCategoryStore
 import com.example.dailyrecorder.data.ScheduleEvent
 import com.example.dailyrecorder.data.ScheduleEventType
 import com.example.dailyrecorder.data.WordCount
 import com.example.dailyrecorder.databinding.ActivityDiaryBinding
 import com.example.dailyrecorder.markdown.MarkdownParser
+import com.example.dailyrecorder.security.SecurityModule
+import com.example.dailyrecorder.security.SecurityPurpose
+import com.example.dailyrecorder.security.SecuritySession
+import com.example.dailyrecorder.security.SecurityStore
+import com.example.dailyrecorder.security.SecurityWork
 import com.example.dailyrecorder.ui.AppearanceCards
 import com.example.dailyrecorder.ui.AppearanceColors
 import com.example.dailyrecorder.ui.BackgroundUi
 import com.example.dailyrecorder.ui.BaseActivity
+import com.example.dailyrecorder.ui.CategoryUi
 import com.example.dailyrecorder.ui.ImagePreviewDialog
 import com.example.dailyrecorder.ui.MoodPalette
 import com.example.dailyrecorder.ui.ThemePalette
 import com.example.dailyrecorder.ui.ThemeUi
+import com.google.android.material.card.MaterialCardView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.imageview.ShapeableImageView
 import com.google.android.material.shape.CornerFamily
@@ -100,11 +120,19 @@ class DiaryActivity : BaseActivity() {
 
     private lateinit var binding: ActivityDiaryBinding
     private lateinit var repository: DiaryRepository
+    private lateinit var categoryStore: NoteCategoryStore
     private lateinit var eventRepository: EventRepository
+    private lateinit var importantEventRepository: ImportantEventRepository
     private lateinit var date: String
 
     private var isNew = false
     private var mode = Mode.EDIT
+    private var lastRenderedMode: Mode? = null
+    private var currentSecurity = DiaryLockState.NORMAL
+    private var contentLoaded = false
+    private var pendingSecurityUnlock = false
+    private var securityPinLaunched = false
+    private var securityChangeRunning = false
     private var currentTitle = ""
     private var currentContent = ""
     private var currentTags: List<DiaryTag> = emptyList()
@@ -124,14 +152,20 @@ class DiaryActivity : BaseActivity() {
         }
     }
 
-    private val quickDiaryLauncher = registerForActivityResult(
+    private val importantEventLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
+        onImportantEventEditorResult(result)
+    }
+
+    private val diaryPinLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        securityPinLaunched = false
         if (result.resultCode == Activity.RESULT_OK) {
-            val text = result.data?.getStringExtra(QuickDiaryActivity.EXTRA_TEXT)
-            if (!text.isNullOrBlank()) {
-                insertQuickDiary(text)
-            }
+            loadProtectedContent()
+        } else {
+            finish()
         }
     }
 
@@ -142,6 +176,7 @@ class DiaryActivity : BaseActivity() {
         override fun afterTextChanged(s: Editable?) {
             updateWordCount()
             if (suppressImageStripRefresh || mode != Mode.EDIT) return
+            binding.editText.post { scrollCursorIntoView() }
             binding.editText.removeCallbacks(imageStripRefresh)
             binding.editText.postDelayed(imageStripRefresh, 350)
         }
@@ -168,34 +203,138 @@ class DiaryActivity : BaseActivity() {
         setContentView(binding.root)
         applyEdgeToEdge(binding.contentRoot, binding.appBar, handleIme = true)
         repository = DiaryRepository.from(this)
+        categoryStore = NoteCategoryStore.from(this, NoteCategoryStore.DIARY_ROOT)
         eventRepository = EventRepository.from(this)
+        importantEventRepository = ImportantEventRepository.from(this)
 
-        restoreOrPrepareState(savedInstanceState)
+        date = resolveRequestedDate(savedInstanceState)
+        currentSecurity = repository.readState(date)
+        val appLocked = SecurityStore.hasPin(this) &&
+            SecurityStore.isAppLockEnabled(this) &&
+            !SecuritySession.isAppUnlocked()
+        val diaryLocked = currentSecurity != DiaryLockState.NORMAL &&
+            !SecuritySession.isDiaryUnlocked(date)
+        val diaryModuleLocked = SecurityStore.hasPin(this) &&
+            SecurityStore.isModuleLocked(this, SecurityModule.DIARY) &&
+            !SecuritySession.isModuleUnlocked(SecurityModule.DIARY)
+        pendingSecurityUnlock = appLocked || diaryLocked || diaryModuleLocked
+
+        restoreOrPrepareState(savedInstanceState, loadContent = !pendingSecurityUnlock)
         setupToolbar()
         applyAppearance()
         setupMoodSelector()
         setupTagButtons()
+        setupCategoryRow()
         setupFormatBar()
-        binding.quickDiaryRow.setOnClickListener { openQuickDiary() }
         binding.titleEdit.addTextChangedListener(titleWatcher)
         binding.editText.addTextChangedListener(imageWatcher)
-        binding.dateLabel.text = buildDateLabel()
+        binding.editText.setOnFocusChangeListener { _, hasFocus ->
+            if (hasFocus) {
+                binding.editText.post { scrollCursorIntoView() }
+            }
+        }
+        val dateText = buildDateLabel()
+        binding.dateLabel.text = dateText
+        binding.editDateLabel.text = dateText
         refreshMoodSelection()
-        render(showKeyboard = savedInstanceState == null && mode == Mode.EDIT)
+        render(showKeyboard = !pendingSecurityUnlock && savedInstanceState == null && mode == Mode.EDIT)
         onBackPressedDispatcher.addCallback(this, backCallback)
     }
 
     override fun onResume() {
         super.onResume()
+        // After the app lock clears the in-memory session, a protected diary
+        // must not stay readable just because its views were already loaded.
+        if (contentLoaded &&
+            currentSecurity != DiaryLockState.NORMAL &&
+            !SecuritySession.isDiaryUnlocked(date)
+        ) {
+            finish()
+            return
+        }
         applyAppearance()
-        hasBackgroundImage = BackgroundUi.apply(
+        hasBackgroundImage = BackgroundUi.applyEditorBackground(
             this,
             binding.backgroundImage,
             binding.backgroundScrim
         )
         styleDateLabel(hasBackgroundImage)
         refreshMoodSelection()
+        if (pendingSecurityUnlock) {
+            tryUnlockProtectedContent()
+            return
+        }
         renderTags()
+        refreshCategoryChip()
+    }
+
+    private fun resolveRequestedDate(savedInstanceState: Bundle?): String {
+        val requested = savedInstanceState?.getString(STATE_DATE)
+            ?: intent.getStringExtra(EXTRA_DATE)
+            ?: DiaryDates.today()
+        return requested.takeIf(DiaryDates::isValid) ?: DiaryDates.today()
+    }
+
+    /**
+     * The app lock is handled by BaseActivity first.  Once the app is unlocked
+     * (or if only this diary is locked), ask for the diary PIN and only then
+     * decrypt and render the content.
+     */
+    private fun tryUnlockProtectedContent() {
+        val appLocked = SecurityStore.hasPin(this) &&
+            SecurityStore.isAppLockEnabled(this) &&
+            !SecuritySession.isAppUnlocked()
+        if (appLocked) return
+        if (SecurityStore.hasPin(this) &&
+            SecurityStore.isModuleLocked(this, SecurityModule.DIARY) &&
+            !SecuritySession.isModuleUnlocked(SecurityModule.DIARY)
+        ) {
+            return
+        }
+
+        currentSecurity = repository.readState(date)
+        if (currentSecurity == DiaryLockState.NORMAL ||
+            SecuritySession.isDiaryUnlocked(date)
+        ) {
+            loadProtectedContent()
+            return
+        }
+
+        if (!SecurityStore.hasPin(this)) {
+            toast(R.string.diary_security_need_pin)
+            finish()
+            return
+        }
+        if (securityPinLaunched) return
+        securityPinLaunched = true
+        diaryPinLauncher.launch(
+            PinActivity.createIntent(
+                context = this,
+                purpose = SecurityPurpose.DIARY,
+                date = date
+            )
+        )
+    }
+
+    private fun loadProtectedContent() {
+        if (contentLoaded) {
+            render(showKeyboard = false)
+            return
+        }
+        val stored = repository.readContent(date)
+        if (stored == null) {
+            toast(R.string.security_key_missing)
+            finish()
+            return
+        }
+        currentTitle = stored.title
+        currentContent = stored.body
+        currentTags = repository.readTags(date)
+        currentSecurity = repository.readState(date)
+        contentLoaded = true
+        pendingSecurityUnlock = false
+        render(showKeyboard = false)
+        updateModeAction()
     }
 
     private fun applyAppearance() {
@@ -204,21 +343,24 @@ class DiaryActivity : BaseActivity() {
         val subtitle = AppearanceCards.subtitleColor(this)
         binding.titleLabel.setTextColor(subtitle)
         binding.wordCount.setTextColor(subtitle)
+        binding.editWordCount.setTextColor(subtitle)
         binding.addScheduleTagButton.setTextColor(subtitle)
-        binding.quickDiaryLabel.setTextColor(subtitle)
-        ImageViewCompat.setImageTintList(
-            binding.quickDiaryIcon,
-            ColorStateList.valueOf(subtitle)
-        )
+        binding.addImportantEventTagButton.setTextColor(subtitle)
+        binding.categoryChip.setTextColor(subtitle)
         formatButtons.forEach { button -> button.setTextColor(subtitle) }
     }
 
     private fun styleDateLabel(hasBackground: Boolean) {
         val mood = if (mode == Mode.VIEW) repository.readMood(date) else null
+        styleDateLabel(binding.dateLabel, mood, hasBackground)
+        styleDateLabel(binding.editDateLabel, mood, hasBackground)
+    }
+
+    private fun styleDateLabel(label: TextView, mood: Int?, hasBackground: Boolean) {
         when {
             mood != null -> {
-                binding.dateLabel.background = moodDateLabelDrawable(mood)
-                binding.dateLabel.setTextColor(
+                label.background = moodDateLabelDrawable(mood)
+                label.setTextColor(
                     if (CardStyleStore.isOpaque(this)) {
                         MoodPalette.textColor(mood)
                     } else if (isNightMode()) {
@@ -227,23 +369,23 @@ class DiaryActivity : BaseActivity() {
                         Color.BLACK
                     }
                 )
-                binding.dateLabel.setPadding(dp(14), dp(6), dp(14), dp(6))
+                label.setPadding(dp(14), dp(6), dp(14), dp(6))
             }
 
             hasBackground -> {
-                binding.dateLabel.background = AppearanceCards.timeChipDrawable(
+                label.background = AppearanceCards.timeChipDrawable(
                     this,
                     strokeWidthDp = 1f,
                     strokeColor = BorderColorStore.color(this)
                 )
-                binding.dateLabel.setTextColor(Color.BLACK)
-                binding.dateLabel.setPadding(dp(14), dp(6), dp(14), dp(6))
+                label.setTextColor(Color.BLACK)
+                label.setPadding(dp(14), dp(6), dp(14), dp(6))
             }
 
             else -> {
-                binding.dateLabel.background = null
-                binding.dateLabel.setTextColor(AppearanceCards.subtitleColor(this))
-                binding.dateLabel.setPadding(0, 0, 0, 0)
+                label.background = null
+                label.setTextColor(AppearanceCards.subtitleColor(this))
+                label.setPadding(0, 0, 0, 0)
             }
         }
     }
@@ -331,7 +473,56 @@ class DiaryActivity : BaseActivity() {
     }
 
     // ---------------------------------------------------------------------
-    // Diary tags (schedule events; imported tags are preserved verbatim)
+    // Category
+    // ---------------------------------------------------------------------
+
+    private fun setupCategoryRow() {
+        binding.categoryChip.setOnClickListener { showCategoryPicker() }
+    }
+
+    private fun refreshCategoryChip() {
+        val categories = categoryStore.categories()
+        val category = categoryStore.resolve(repository.readCategory(date))
+        val name = category?.name ?: getString(R.string.note_category_uncategorized)
+        val color = CategoryUi.colorOf(this, category, categories)
+        val label = SpannableString("● $name")
+        label.setSpan(
+            ForegroundColorSpan(color),
+            0,
+            1,
+            Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+        )
+        binding.categoryChip.text = label
+    }
+
+    private fun showCategoryPicker() {
+        val categories = categoryStore.categories()
+        val current = categoryStore.resolve(repository.readCategory(date))
+        val labels = buildList {
+            add(getString(R.string.note_category_uncategorized))
+            addAll(categories.map { category -> category.name })
+        }
+        val checked = (categories.indexOfFirst { category -> category.id == current?.id } + 1)
+            .coerceIn(0, labels.lastIndex)
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.note_category_label)
+            .setSingleChoiceItems(labels.toTypedArray(), checked) { dialog, which ->
+                val reference = if (which == 0) {
+                    null
+                } else {
+                    val category = categories[which - 1]
+                    NoteCategoryRef(category.id, category.name)
+                }
+                repository.writeCategory(date, reference)
+                refreshCategoryChip()
+                dialog.dismiss()
+            }
+            .setNegativeButton(R.string.dialog_cancel, null)
+            .show()
+    }
+
+    // ---------------------------------------------------------------------
+    // Diary tags (schedule events / important events)
     // ---------------------------------------------------------------------
 
     private data class ResolvedTag(
@@ -339,12 +530,17 @@ class DiaryActivity : BaseActivity() {
         val key: String,
         val label: String,
         val color: Int,
-        val details: String
+        val details: String,
+        val importantInstance: ImportantEventInstance? = null,
+        val importantValues: List<ImportantEventValue> = emptyList()
     )
 
     private fun setupTagButtons() {
         binding.addScheduleTagButton.setOnClickListener {
             showScheduleTagPicker()
+        }
+        binding.addImportantEventTagButton.setOnClickListener {
+            openImportantEventOccurrencePage()
         }
     }
 
@@ -353,16 +549,32 @@ class DiaryActivity : BaseActivity() {
         val resolved = currentTags
             .mapNotNull { tag -> resolveTag(tag) }
             .distinctBy { tag -> tag.key }
+        val chips = resolved.filterNot { tag -> tag.tag is DiaryTag.ImportantEvent }
+        val cards = resolved.filter { tag -> tag.tag is DiaryTag.ImportantEvent }
 
         binding.editTagBar.removeAllViews()
         binding.viewTagBar.removeAllViews()
-        resolved.forEach { tag ->
+        chips.forEach { tag ->
             binding.editTagBar.addView(createTagChip(tag, editing = true))
             binding.viewTagBar.addView(createTagChip(tag, editing = false))
         }
 
-        binding.editTagsScroll.isVisible = mode == Mode.EDIT && resolved.isNotEmpty()
-        binding.viewTagsScroll.isVisible = mode == Mode.VIEW && resolved.isNotEmpty()
+        binding.editTagsScroll.isVisible = mode == Mode.EDIT && chips.isNotEmpty()
+        binding.viewTagsScroll.isVisible = mode == Mode.VIEW && chips.isNotEmpty()
+
+        binding.editImportantEventCards.removeAllViews()
+        binding.viewImportantEventCards.removeAllViews()
+        val editing = mode == Mode.EDIT
+        cards.forEach { tag ->
+            val card = createImportantEventCard(tag, editing)
+            if (editing) {
+                binding.editImportantEventCards.addView(card)
+            } else {
+                binding.viewImportantEventCards.addView(card)
+            }
+        }
+        binding.editImportantEventCards.isVisible = editing && cards.isNotEmpty()
+        binding.viewImportantEventCards.isVisible = !editing && cards.isNotEmpty()
     }
 
     private fun resolveTag(tag: DiaryTag): ResolvedTag? {
@@ -380,8 +592,36 @@ class DiaryActivity : BaseActivity() {
                 )
             }
 
-            // Imported route/check-in tags are opaque Raw lines. They stay in
-            // the .tags file untouched and are simply not rendered.
+            is DiaryTag.ImportantEvent -> {
+                val instance = importantEventRepository.instanceById(tag.instanceId)
+                    ?: return null
+                // Follow the current class name and element names while the
+                // class still exists; fall back to the snapshots after the
+                // class or one of its elements was deleted.
+                val event = importantEventRepository.eventById(instance.eventId)
+                val elementNames = event?.elements
+                    ?.associate { element -> element.id to element.name }
+                    .orEmpty()
+                val values = instance.filledValues.map { value ->
+                    value.copy(
+                        elementName = elementNames[value.elementId]
+                            ?: value.elementName
+                    )
+                }
+                ResolvedTag(
+                    tag = DiaryTag.ImportantEvent(instance.id),
+                    key = "important:${instance.id}",
+                    label = event?.name?.takeIf { name -> name.isNotBlank() }
+                        ?: instance.eventName.ifBlank {
+                            getString(R.string.important_event_untitled)
+                        },
+                    color = AppearanceColors.themeColor(this),
+                    details = importantEventDetails(values),
+                    importantInstance = instance,
+                    importantValues = values
+                )
+            }
+
             is DiaryTag.Raw -> null
         }
     }
@@ -449,6 +689,131 @@ class DiaryActivity : BaseActivity() {
         return container
     }
 
+    /**
+     * A filled important event is a full card in the diary instead of a small
+     * chip, because it carries several element values. It can be tapped to read
+     * the details and removed from the diary in edit mode.
+     */
+    private fun createImportantEventCard(tag: ResolvedTag, editing: Boolean): View {
+        if (tag.importantInstance == null) return View(this)
+        val card = MaterialCardView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(8)
+            }
+            radius = dp(14).toFloat()
+            cardElevation = 0f
+            strokeWidth = dp(1)
+            setCardBackgroundColor(AppearanceCards.cardColor(this@DiaryActivity))
+            strokeColor = AppearanceCards.borderColor(this@DiaryActivity)
+            rippleColor = ColorStateList.valueOf(
+                ColorUtils.setAlphaComponent(
+                    AppearanceCards.contentColor(this@DiaryActivity),
+                    0x33
+                )
+            )
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                val instanceId = tag.importantInstance?.id ?: return@setOnClickListener
+                importantEventLauncher.launch(
+                    ImportantEventOccurrenceEditActivity.editIntent(
+                        this@DiaryActivity,
+                        instanceId
+                    )
+                )
+            }
+        }
+
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(
+            ImageView(this).apply {
+                setImageResource(R.drawable.ic_star)
+                ImageViewCompat.setImageTintList(
+                    this,
+                    ColorStateList.valueOf(AppearanceColors.themeColor(this@DiaryActivity))
+                )
+                layoutParams = LinearLayout.LayoutParams(dp(18), dp(18))
+            }
+        )
+        header.addView(
+            TextView(this).apply {
+                text = tag.label
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(AppearanceCards.contentColor(this@DiaryActivity))
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(
+                    0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    1f
+                ).apply {
+                    marginStart = dp(8)
+                }
+            }
+        )
+        if (editing) {
+            header.addView(
+                ImageView(this).apply {
+                    setImageResource(R.drawable.ic_close)
+                    ImageViewCompat.setImageTintList(
+                        this,
+                        ColorStateList.valueOf(
+                            AppearanceCards.mutedContentColor(this@DiaryActivity)
+                        )
+                    )
+                    contentDescription = getString(R.string.diary_tag_remove)
+                    layoutParams = LinearLayout.LayoutParams(dp(20), dp(20))
+                    setOnClickListener { removeTag(tag.tag) }
+                }
+            )
+        }
+        content.addView(header)
+
+        val filled = tag.importantValues
+        if (filled.isEmpty()) {
+            content.addView(
+                TextView(this).apply {
+                    setText(R.string.important_event_no_values)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    setTextColor(AppearanceCards.mutedContentColor(this@DiaryActivity))
+                    setPadding(0, dp(6), 0, 0)
+                }
+            )
+        } else {
+            filled.forEach { value ->
+                content.addView(
+                    TextView(this).apply {
+                        text = getString(
+                            R.string.important_event_value_line,
+                            value.elementName,
+                            value.value
+                        )
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                        setTextColor(AppearanceCards.mutedContentColor(this@DiaryActivity))
+                        setPadding(0, dp(6), 0, 0)
+                        maxLines = 3
+                        ellipsize = TextUtils.TruncateAt.END
+                    }
+                )
+            }
+        }
+
+        card.addView(content)
+        card.contentDescription = tag.label
+        return card
+    }
+
     private fun removeTag(tag: DiaryTag) {
         if (mode != Mode.EDIT) return
         val previous = currentTags
@@ -460,6 +825,10 @@ class DiaryActivity : BaseActivity() {
             currentTags = previous
             toast(R.string.save_failed)
             return
+        }
+        if (tag is DiaryTag.ImportantEvent) {
+            // The card is the only reference to this filled occurrence.
+            importantEventRepository.deleteInstance(tag.instanceId)
         }
         renderTags()
     }
@@ -508,6 +877,19 @@ class DiaryActivity : BaseActivity() {
         }.trimEnd()
     }
 
+    private fun importantEventDetails(values: List<ImportantEventValue>): String {
+        if (values.isEmpty()) {
+            return getString(R.string.important_event_no_values)
+        }
+        return values.joinToString("\n") { value ->
+            getString(
+                R.string.important_event_value_line,
+                value.elementName,
+                value.value
+            )
+        }
+    }
+
     private fun showScheduleTagPicker() {
         val events = eventRepository.eventsForDate(date)
         if (events.isEmpty()) {
@@ -531,9 +913,81 @@ class DiaryActivity : BaseActivity() {
             .show()
     }
 
+    private fun openImportantEventOccurrencePage() {
+        if (importantEventRepository.events().isEmpty()) {
+            toast(R.string.diary_tag_no_important_events)
+            return
+        }
+        importantEventLauncher.launch(
+            ImportantEventOccurrenceEditActivity.createIntent(this)
+        )
+    }
+
+    private fun onImportantEventEditorResult(result: ActivityResult) {
+        if (result.resultCode != Activity.RESULT_OK) return
+        val data = result.data ?: return
+
+        val deletedId = data.getStringExtra(
+            ImportantEventOccurrenceEditActivity.RESULT_DELETED_INSTANCE_ID
+        )
+        if (!deletedId.isNullOrBlank()) {
+            removeImportantEventInstanceTag(deletedId)
+            return
+        }
+
+        val instanceId = data.getStringExtra(
+            ImportantEventOccurrenceEditActivity.RESULT_INSTANCE_ID
+        )
+        if (!instanceId.isNullOrBlank()) {
+            onImportantEventInstanceSaved(instanceId)
+        }
+    }
+
+    private fun onImportantEventInstanceSaved(instanceId: String) {
+        val tag = DiaryTag.ImportantEvent(instanceId)
+        if (currentTags.contains(tag)) {
+            // Editing an existing card only changed the instance itself.
+            renderTags()
+            return
+        }
+
+        val before = currentTags
+        addTag(tag)
+        if (currentTags.contains(tag) && currentTags != before) {
+            binding.contentScroll.postDelayed({
+                if (isFinishing || isDestroyed) return@postDelayed
+                val cards = binding.editImportantEventCards
+                if (cards.isVisible) {
+                    binding.contentScroll.smoothScrollTo(0, cards.top)
+                }
+            }, 80)
+        }
+    }
+
+    private fun removeImportantEventInstanceTag(instanceId: String) {
+        val tag = DiaryTag.ImportantEvent(instanceId)
+        if (!currentTags.contains(tag)) {
+            renderTags()
+            return
+        }
+        currentTags = currentTags.filterNot { existing -> existing == tag }
+        if (mode == Mode.EDIT) {
+            captureEditor()
+        }
+        if (!saveContent()) {
+            toast(R.string.save_failed)
+        }
+        renderTags()
+    }
+
     private fun addTag(tag: DiaryTag) {
         if (currentTags.contains(tag)) {
-            toast(R.string.diary_tag_event_exists)
+            val message = when (tag) {
+                is DiaryTag.Event -> R.string.diary_tag_event_exists
+                is DiaryTag.ImportantEvent -> R.string.diary_tag_important_event_exists
+                is DiaryTag.Raw -> return
+            }
+            toast(message)
             return
         }
 
@@ -550,7 +1004,7 @@ class DiaryActivity : BaseActivity() {
         renderTags()
     }
 
-    private fun restoreOrPrepareState(savedInstanceState: Bundle?) {
+    private fun restoreOrPrepareState(savedInstanceState: Bundle?, loadContent: Boolean = true) {
         val requestedDate = savedInstanceState?.getString(STATE_DATE)
             ?: intent.getStringExtra(EXTRA_DATE)
             ?: DiaryDates.today()
@@ -582,12 +1036,23 @@ class DiaryActivity : BaseActivity() {
             repository.createEmpty(date)
         }
 
+        if (!loadContent) {
+            currentTitle = ""
+            currentContent = ""
+            currentTags = emptyList()
+            lastImageSignature = null
+            contentLoaded = false
+            return
+        }
+
         val storedContent = if (savedInstanceState == null) repository.readContent(date) else null
         currentTitle = savedInstanceState?.getString(STATE_TITLE) ?: storedContent?.title.orEmpty()
         currentContent = savedInstanceState?.getString(STATE_CONTENT) ?: storedContent?.body.orEmpty()
         currentTags = savedInstanceState?.getStringArrayList(STATE_TAGS)
             ?.mapNotNull(DiaryTag::decode)
             ?: repository.readTags(date)
+        currentSecurity = repository.readState(date)
+        contentLoaded = true
         lastImageSignature = null
     }
 
@@ -612,7 +1077,88 @@ class DiaryActivity : BaseActivity() {
                     true
                 }
 
+                R.id.action_security -> {
+                    showSecurityDialog()
+                    true
+                }
+
                 else -> false
+            }
+        }
+    }
+
+    private fun showSecurityDialog() {
+        if (!SecurityStore.hasPin(this)) {
+            MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.diary_security_title)
+                .setMessage(R.string.diary_security_need_pin)
+                .setPositiveButton(R.string.security_confirm, null)
+                .show()
+            return
+        }
+
+        val options = arrayOf(
+            getString(R.string.diary_security_hidden),
+            getString(R.string.diary_security_locked),
+            getString(R.string.diary_security_normal)
+        )
+        val checked = when (currentSecurity) {
+            DiaryLockState.HIDDEN -> 0
+            DiaryLockState.LOCKED -> 1
+            DiaryLockState.NORMAL -> 2
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.diary_security_title)
+            .setSingleChoiceItems(options, checked) { dialog, which ->
+                dialog.dismiss()
+                val target = when (which) {
+                    0 -> DiaryLockState.HIDDEN
+                    1 -> DiaryLockState.LOCKED
+                    else -> DiaryLockState.NORMAL
+                }
+                applySecurityState(target)
+            }
+            .setNegativeButton(R.string.security_cancel, null)
+            .show()
+    }
+
+    private fun applySecurityState(target: DiaryLockState) {
+        if (target == currentSecurity) return
+        if (!contentLoaded) return
+        if (mode == Mode.EDIT) {
+            captureEditor()
+        }
+        // Persist the latest editor text under the old state first, then
+        // re-encrypt or decrypt it with the new state.
+        if (!saveContent()) {
+            toast(R.string.save_failed)
+            return
+        }
+
+        // Re-encrypting images and state can take a noticeable amount of time
+        // for photo-heavy diaries; keep it off the main thread.
+        securityChangeRunning = true
+        val progress = MaterialAlertDialogBuilder(this)
+            .setMessage(R.string.security_working)
+            .setCancelable(false)
+            .create()
+        progress.show()
+        SecurityWork.run(task = { repository.setState(date, target) }) result@{ result ->
+            securityChangeRunning = false
+            if (isFinishing || isDestroyed) return@result
+            progress.dismiss()
+            if (!result.getOrDefault(false)) {
+                toast(R.string.diary_security_failed)
+                return@result
+            }
+            currentSecurity = target
+            if (target != DiaryLockState.NORMAL) {
+                toast(R.string.diary_security_saved)
+                mode = Mode.VIEW
+                finish()
+            } else {
+                toast(R.string.diary_security_saved)
+                render(showKeyboard = false)
             }
         }
     }
@@ -628,15 +1174,21 @@ class DiaryActivity : BaseActivity() {
 
     private fun render(showKeyboard: Boolean) {
         val editing = mode == Mode.EDIT
+        val modeChanged = lastRenderedMode != mode
+        lastRenderedMode = mode
         binding.titleBar.isVisible = editing
         binding.titleDivider.isVisible = editing
+        binding.dateRow.isVisible = !editing
+        binding.editDateRow.isVisible = editing
         binding.moodRow.isVisible = editing
         binding.addTagRow.isVisible = editing
-        binding.viewScroll.isVisible = !editing
+        binding.categoryRow.isVisible = editing
         binding.editText.isVisible = editing
+        binding.viewTitle.isVisible = !editing
+        binding.viewTitleDivider.isVisible = !editing
+        binding.markdownView.isVisible = !editing
         binding.editFormatDivider.isVisible = editing
         binding.editFormatScroll.isVisible = editing
-        binding.quickDiaryRow.isVisible = editing
         styleDateLabel(hasBackgroundImage)
 
         if (editing) {
@@ -663,7 +1215,11 @@ class DiaryActivity : BaseActivity() {
             updateWordCount()
         }
         renderTags()
+        refreshCategoryChip()
         updateModeAction()
+        if (modeChanged) {
+            binding.contentScroll.scrollTo(0, 0)
+        }
     }
 
     private fun renderReadOnly() {
@@ -687,7 +1243,9 @@ class DiaryActivity : BaseActivity() {
             currentContent
         }
         val count = WordCount.count(title) + WordCount.countMarkdown(body)
-        binding.wordCount.text = resources.getQuantityString(R.plurals.word_count, count, count)
+        val text = resources.getQuantityString(R.plurals.word_count, count, count)
+        binding.wordCount.text = text
+        binding.editWordCount.text = text
     }
 
     private fun updateModeAction() {
@@ -725,51 +1283,8 @@ class DiaryActivity : BaseActivity() {
     }
 
     // ---------------------------------------------------------------------
-    // Quick diary templates
+    // Delete
     // ---------------------------------------------------------------------
-
-    private fun openQuickDiary() {
-        if (mode != Mode.EDIT) {
-            mode = Mode.EDIT
-            render(showKeyboard = false)
-        }
-        captureEditor()
-        quickDiaryLauncher.launch(QuickDiaryActivity.intent(this, date))
-    }
-
-    /**
-     * Inserts a quick-diary sentence at the cursor (or over the selection) and
-     * saves the day's diary immediately.
-     */
-    private fun insertQuickDiary(text: String) {
-        if (mode != Mode.EDIT) {
-            mode = Mode.EDIT
-            render(showKeyboard = false)
-        }
-
-        val editor = binding.editText
-        val content = editor.text ?: return
-        val start = min(editor.selectionStart, editor.selectionEnd)
-            .coerceAtLeast(0)
-            .coerceAtMost(content.length)
-        val end = max(editor.selectionStart, editor.selectionEnd)
-            .coerceAtLeast(0)
-            .coerceAtMost(content.length)
-        val before = content.subSequence(0, start).toString()
-        val after = content.subSequence(end, content.length).toString()
-        val leading = if (before.isNotEmpty() && !before.endsWith("\n")) "\n" else ""
-        val trailing = if (after.isNotEmpty() && !after.startsWith("\n")) "\n" else ""
-        val insertion = leading + text + trailing
-
-        content.replace(start, end, insertion)
-        editor.setSelection(start + leading.length + text.length)
-        captureEditor()
-        updateWordCount()
-        if (!saveContent()) {
-            toast(R.string.save_failed)
-        }
-        showKeyboard()
-    }
 
     private fun confirmDeleteDiary() {
         MaterialAlertDialogBuilder(this)
@@ -783,7 +1298,13 @@ class DiaryActivity : BaseActivity() {
     }
 
     private fun deleteDiary() {
+        val instances = currentTags
+            .filterIsInstance<DiaryTag.ImportantEvent>()
+            .map { tag -> tag.instanceId }
         if (repository.delete(date)) {
+            // The cards are gone with the diary, so their filled occurrences are
+            // no longer referenced.
+            instances.forEach { id -> importantEventRepository.deleteInstance(id) }
             // Prevent onPause from saving the editor back after the files are gone.
             mode = Mode.VIEW
             finish()
@@ -802,6 +1323,7 @@ class DiaryActivity : BaseActivity() {
      * still blank. Returns whether the file operation succeeded.
      */
     private fun saveContent(): Boolean {
+        if (!contentLoaded) return false
         val hasTags = currentTags.isNotEmpty()
         return if (currentTitle.isBlank() && currentContent.isBlank() && !hasTags) {
             // Empty diaries are removed so the home screen does not keep a label.
@@ -815,6 +1337,11 @@ class DiaryActivity : BaseActivity() {
 
     private fun finishWithSave() {
         if (isFinishing) return
+        if (securityChangeRunning) return
+        if (!contentLoaded) {
+            finish()
+            return
+        }
 
         if (mode == Mode.EDIT) {
             captureEditor()
@@ -830,25 +1357,27 @@ class DiaryActivity : BaseActivity() {
 
     override fun onPause() {
         super.onPause()
-        if (mode == Mode.EDIT) {
+        if (mode == Mode.EDIT && contentLoaded && !securityChangeRunning) {
             captureEditor()
             saveContent()
         }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
-        if (mode == Mode.EDIT) {
+        if (mode == Mode.EDIT && contentLoaded && !securityChangeRunning) {
             captureEditor()
         }
         outState.putString(STATE_DATE, date)
         outState.putBoolean(STATE_IS_NEW, isNew)
         outState.putString(STATE_MODE, mode.name)
-        outState.putString(STATE_TITLE, currentTitle)
-        outState.putString(STATE_CONTENT, currentContent)
-        outState.putStringArrayList(
-            STATE_TAGS,
-            ArrayList(currentTags.map { tag -> tag.encode() })
-        )
+        if (contentLoaded) {
+            outState.putString(STATE_TITLE, currentTitle)
+            outState.putString(STATE_CONTENT, currentContent)
+            outState.putStringArrayList(
+                STATE_TAGS,
+                ArrayList(currentTags.map { tag -> tag.encode() })
+            )
+        }
         super.onSaveInstanceState(outState)
     }
 
@@ -978,6 +1507,7 @@ class DiaryActivity : BaseActivity() {
         if (!saveContent()) {
             Toast.makeText(this, R.string.save_failed, Toast.LENGTH_SHORT).show()
         }
+        binding.editText.post { scrollCursorIntoView() }
         binding.editText.removeCallbacks(imageStripRefresh)
         binding.editText.postDelayed(imageStripRefresh, 150)
     }
@@ -1193,8 +1723,35 @@ class DiaryActivity : BaseActivity() {
                 val inputMethodManager =
                     getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
                 inputMethodManager?.showSoftInput(binding.editText, 0)
+                scrollCursorIntoView()
+                binding.editText.postDelayed({
+                    if (mode == Mode.EDIT && !isFinishing && !isDestroyed) {
+                        scrollCursorIntoView()
+                    }
+                }, 250)
             }
         }, 120)
+    }
+
+    /**
+     * The header rows now live inside the same scroll view as the editor, so
+     * the editor itself no longer scrolls. Keep the cursor visible while the
+     * user types by asking the surrounding scroll view to reveal its line.
+     */
+    private fun scrollCursorIntoView() {
+        if (mode != Mode.EDIT) return
+        val editor = binding.editText
+        if (editor.width <= 0) return
+        val length = editor.text?.length ?: 0
+        val offset = editor.selectionStart.coerceIn(0, length)
+        val layout = editor.layout ?: return
+        val line = layout.getLineForOffset(offset)
+        val top = layout.getLineTop(line) + editor.paddingTop - dp(8)
+        val bottom = layout.getLineBottom(line) + editor.paddingBottom + dp(8)
+        editor.requestRectangleOnScreen(
+            Rect(0, top.coerceAtLeast(0), editor.width, bottom),
+            true
+        )
     }
 
     private fun hideKeyboard() {

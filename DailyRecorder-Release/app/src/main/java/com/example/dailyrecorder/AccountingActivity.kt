@@ -92,7 +92,7 @@ class AccountingActivity : BaseActivity() {
         if (cardStyleChanged && adapter.itemCount > 0) {
             adapter.notifyItemRangeChanged(0, adapter.itemCount)
         }
-        BackgroundUi.apply(this, binding.backgroundImage, binding.backgroundScrim)
+        BackgroundUi.applyEditorBackground(this, binding.backgroundImage, binding.backgroundScrim)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

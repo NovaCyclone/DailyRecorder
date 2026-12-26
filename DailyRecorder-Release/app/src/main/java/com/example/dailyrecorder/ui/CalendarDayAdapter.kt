@@ -27,7 +27,11 @@ data class CalendarDay(
     val hasDiary: Boolean,
     val isToday: Boolean,
     val isSelected: Boolean,
-    val mood: Int? = null
+    val mood: Int? = null,
+    /** Highlighted in the important-event calendar view. */
+    val isHighlighted: Boolean = false,
+    /** False in the event calendar for days without that important event. */
+    val isSelectable: Boolean = true
 )
 
 class CalendarDayAdapter(
@@ -68,7 +72,7 @@ class CalendarDayAdapter(
             binding.dayText.text = String.format(Locale.getDefault(), "%d", item.dayOfMonth)
             binding.dayText.isSelected = item.isSelected
             binding.dayText.isActivated = item.isToday
-            binding.dayText.typeface = if (item.isToday || item.isSelected) {
+            binding.dayText.typeface = if (item.isToday || item.isSelected || item.isHighlighted) {
                 Typeface.DEFAULT_BOLD
             } else {
                 Typeface.DEFAULT
@@ -79,6 +83,7 @@ class CalendarDayAdapter(
             val strokeWidth = when {
                 item.isToday -> 5f
                 item.isSelected -> 2.5f
+                item.isHighlighted -> 2f
                 else -> 1f
             }
             val strokeColor = if (item.isToday) {
@@ -90,10 +95,14 @@ class CalendarDayAdapter(
             val moodFill = mood?.let { level ->
                 AppearanceCards.alphaOrOpaque(context, MoodPalette.color(level), 0x4D)
             }
+            // In the event calendar an event day uses its diary mood color;
+            // days without the event arrive with mood == null and therefore
+            // look exactly like the normal "no diary" day.
+            val fill = moodFill ?: AppearanceCards.cardColor(context)
             binding.dayText.background = AppearanceCards.calendarCircle(
                 context,
                 strokeWidth,
-                moodFill ?: AppearanceCards.cardColor(context),
+                fill,
                 strokeColor
             )
             binding.dayText.setTextColor(
@@ -117,14 +126,18 @@ class CalendarDayAdapter(
             binding.diaryDot.backgroundTintList = ColorStateList.valueOf(moodColor)
             binding.diaryDot.visibility = if (item.hasDiary) View.VISIBLE else View.INVISIBLE
 
-            binding.root.isClickable = true
+            binding.root.isClickable = item.isSelectable
             binding.root.isFocusable = true
+            val statusRes = when {
+                item.isHighlighted -> R.string.calendar_event_included
+                !item.isSelectable -> R.string.calendar_event_not_included
+                item.hasDiary -> R.string.calendar_has_diary
+                else -> R.string.calendar_no_diary
+            }
             val dayDescription = context.getString(
                 R.string.calendar_day_content_description,
                 DiaryDates.displayWithWeekday(date),
-                context.getString(
-                    if (item.hasDiary) R.string.calendar_has_diary else R.string.calendar_no_diary
-                )
+                context.getString(statusRes)
             )
             val moodDescription = item.mood?.let { mood ->
                 context.getString(
@@ -137,7 +150,11 @@ class CalendarDayAdapter(
             } else {
                 dayDescription
             }
-            binding.root.setOnClickListener { onDayClick(date) }
+            if (item.isSelectable) {
+                binding.root.setOnClickListener { onDayClick(date) }
+            } else {
+                binding.root.setOnClickListener(null)
+            }
         }
     }
 

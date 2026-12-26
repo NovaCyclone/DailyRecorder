@@ -6,6 +6,8 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
+import com.example.dailyrecorder.security.Vault
+import java.io.ByteArrayInputStream
 import java.io.File
 
 /**
@@ -18,27 +20,58 @@ object BitmapDecoder {
     fun decodeFile(file: File, maxWidth: Int, maxHeight: Int): Bitmap? {
         if (!file.isFile) return null
         return try {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(file.absolutePath, bounds)
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-
-            val options = BitmapFactory.Options().apply {
-                inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, maxWidth, maxHeight)
-                inPreferredConfig = Bitmap.Config.ARGB_8888
+            if (Vault.isEncryptedFile(file)) {
+                val aad = Vault.aadForImageFile(file) ?: return null
+                val bytes = Vault.decryptBytes(file.readBytes(), aad) ?: return null
+                decodeBytes(bytes, maxWidth, maxHeight)
+            } else {
+                decodePath(file, maxWidth, maxHeight)
             }
-            val bitmap = BitmapFactory.decodeFile(file.absolutePath, options) ?: return null
-            val orientation = runCatching {
-                ExifInterface(file.absolutePath).getAttributeInt(
-                    ExifInterface.TAG_ORIENTATION,
-                    ExifInterface.ORIENTATION_NORMAL
-                )
-            }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
-            rotate(bitmap, orientation)
         } catch (_: Exception) {
             null
         } catch (_: OutOfMemoryError) {
             null
         }
+    }
+
+    private fun decodePath(file: File, maxWidth: Int, maxHeight: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, maxWidth, maxHeight)
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val bitmap = BitmapFactory.decodeFile(file.absolutePath, options) ?: return null
+        val orientation = runCatching {
+            ExifInterface(file.absolutePath).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL
+            )
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+        return rotate(bitmap, orientation)
+    }
+
+    private fun decodeBytes(bytes: ByteArray, maxWidth: Int, maxHeight: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, maxWidth, maxHeight)
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
+        val orientation = runCatching {
+            ByteArrayInputStream(bytes).use { stream ->
+                ExifInterface(stream).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            }
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+        return rotate(bitmap, orientation)
     }
 
     fun decodeUri(

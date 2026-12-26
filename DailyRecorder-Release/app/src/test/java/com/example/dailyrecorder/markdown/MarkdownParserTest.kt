@@ -138,4 +138,34 @@ class MarkdownParserTest {
         assertTrue(blocks[0] is MarkdownBlock.Heading)
         assertTrue(blocks[1] is MarkdownBlock.Paragraph)
     }
+
+    @Test
+    fun `headings get anchor ids that drop punctuation`() {
+        val anchors = MarkdownParser.parse(
+            "# 标题 加粗\n\n## 1. 主页与入口\n\n### 目录"
+        )
+            .filterIsInstance<MarkdownBlock.Heading>()
+            .map { heading -> heading.anchor }
+
+        assertEquals(listOf("标题-加粗", "1-主页与入口", "目录"), anchors)
+    }
+
+    @Test
+    fun `repeated headings get unique anchors`() {
+        val anchors = MarkdownParser.parse("# 标题\n\n# 标题\n\n# 标题")
+            .filterIsInstance<MarkdownBlock.Heading>()
+            .map { heading -> heading.anchor }
+
+        assertEquals(listOf("标题", "标题-1", "标题-2"), anchors)
+    }
+
+    @Test
+    fun `anchor links keep the hash target`() {
+        val blocks = MarkdownParser.parse("- [目录](#目录)")
+        val item = blocks.single() as MarkdownBlock.ListItem
+        val link = item.content.single() as MarkdownInline.Link
+
+        assertEquals("#目录", link.url)
+        assertEquals(listOf(MarkdownInline.Text("目录")), link.content)
+    }
 }

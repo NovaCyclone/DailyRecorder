@@ -54,6 +54,7 @@ object HomeLayoutStore {
     private const val KEY_ENTRIES = "entries"
     private const val KEY_REGIONS = "regions"
     private const val KEY_SHOW_TEXT = "show_text"
+    private const val KEY_ROWS = "rows"
 
     fun load(context: Context): HomeLayout {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -67,13 +68,26 @@ object HomeLayoutStore {
                 .ifEmpty { HomeEntry.values().toList() }
         }
         val showText = prefs.getBoolean(KEY_SHOW_TEXT, true)
-        val storedRegions = parseRegions(prefs.getString(KEY_REGIONS, null))
-        val valid = storedRegions?.let { regions -> validateRegions(selected, regions) }
-        return if (valid != null) {
-            HomeLayout(selected, valid, showText)
-        } else {
-            HomeLayout(selected, defaultRegions(selected), showText)
+        // Entries added to the app after the layout was saved still appear on
+        // the home screen; they get a free cell when the saved layout is valid.
+        val selectedWithNew = selected + HomeEntry.values().filter { entry ->
+            entry !in selected
         }
+        // Layouts saved for another grid height are rebuilt with the current
+        // 3x6 default; the chosen entries are kept.
+        val storedRegions = if (prefs.getInt(KEY_ROWS, -1) == ROWS) {
+            parseRegions(prefs.getString(KEY_REGIONS, null))
+        } else {
+            null
+        }
+        val valid = storedRegions?.let { regions -> validateRegions(selected, regions) }
+        if (valid != null) {
+            val merged = addMissingRegions(valid, selectedWithNew)
+            if (merged != null) {
+                return HomeLayout(selectedWithNew, merged, showText)
+            }
+        }
+        return HomeLayout(selectedWithNew, defaultRegions(selectedWithNew), showText)
     }
 
     fun save(context: Context, layout: HomeLayout) {
@@ -97,6 +111,7 @@ object HomeLayoutStore {
                 putString(KEY_ENTRIES, layout.entries.joinToString(",") { it.id })
                 putString(KEY_REGIONS, regions.toString())
                 putBoolean(KEY_SHOW_TEXT, layout.showText)
+                putInt(KEY_ROWS, ROWS)
             }
     }
 
@@ -132,12 +147,9 @@ object HomeLayoutStore {
         return regions.toList()
     }
 
-    /** Simple fallback: a desktop-like arrangement for every selected entry. */
+    /** Simple fallback: the shipped desktop, or a stack for a smaller selection. */
     fun defaultRegions(entries: List<HomeEntry>): List<HomeRegion> {
         if (entries.isEmpty()) return emptyList()
-        // The shipped desktop: the diary card beside the accounting card, then
-        // the long note next to the larger schedule card. The bottom two rows
-        // stay empty.
         if (entries.size == HomeEntry.values().size) {
             return entries.map { entry -> desktopRegion(entry) }
         }
@@ -157,12 +169,50 @@ object HomeLayoutStore {
         }
     }
 
-    /** Fixed desktop position of each entry when the whole desktop is shown. */
+    /**
+     * Fixed desktop position of each entry when the whole desktop is shown:
+     * the diary card on top with remember beneath it, the important-event card
+     * beside the 2x2 schedule card, then the tall accounting card and the wide
+     * long-note card. The last row stays free.
+     */
     private fun desktopRegion(entry: HomeEntry): HomeRegion = when (entry) {
         HomeEntry.DIARY -> HomeRegion(0, 0, 2, 2, entry)
-        HomeEntry.ACCOUNTING -> HomeRegion(2, 0, 1, 2, entry)
-        HomeEntry.LONG_NOTE -> HomeRegion(0, 2, 1, 2, entry)
+        HomeEntry.ACCOUNTING -> HomeRegion(0, 3, 1, 2, entry)
+        HomeEntry.IMPORTANT_EVENT -> HomeRegion(0, 2, 1, 1, entry)
         HomeEntry.SCHEDULE -> HomeRegion(1, 2, 2, 2, entry)
+        HomeEntry.LONG_NOTE -> HomeRegion(1, 4, 2, 1, entry)
+        HomeEntry.REMEMBER -> HomeRegion(2, 1, 1, 1, entry)
+    }
+
+    /**
+     * Keeps the saved areas and places entries that were added to the app
+     * later in the first free cell. Returns null when the grid is full.
+     */
+    private fun addMissingRegions(
+        regions: List<HomeRegion>,
+        entries: List<HomeEntry>
+    ): List<HomeRegion>? {
+        val assigned = regions.mapNotNull { region -> region.entry }.toSet()
+        val missing = entries.filter { entry -> entry !in assigned }
+        if (missing.isEmpty()) return regions.toList()
+        val updated = regions.toMutableList()
+        missing.forEach { entry ->
+            val cell = firstFreeCell(updated) ?: return null
+            updated += HomeRegion(cell.first, cell.second, 1, 1, entry)
+        }
+        return updated.toList()
+    }
+
+    private fun firstFreeCell(regions: List<HomeRegion>): Pair<Int, Int>? {
+        for (row in 0 until ROWS) {
+            for (col in 0 until COLUMNS) {
+                val candidate = HomeRegion(col, row, 1, 1)
+                if (regions.none { region -> region.overlaps(candidate) }) {
+                    return col to row
+                }
+            }
+        }
+        return null
     }
 
     /**

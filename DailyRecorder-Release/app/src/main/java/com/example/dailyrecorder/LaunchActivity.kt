@@ -19,6 +19,7 @@ import com.example.dailyrecorder.ui.AppearanceCards
 import com.example.dailyrecorder.ui.AppearanceColors
 import com.example.dailyrecorder.ui.BackgroundUi
 import com.example.dailyrecorder.ui.BaseActivity
+import com.example.dailyrecorder.ui.HomeGridMode
 import com.example.dailyrecorder.ui.ThemeUi
 import kotlin.math.roundToInt
 
@@ -33,6 +34,7 @@ import kotlin.math.roundToInt
 class LaunchActivity : BaseActivity() {
 
     private lateinit var binding: ActivityLaunchBinding
+    private var lastGridMode: HomeGridMode.Mode? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -52,6 +54,16 @@ class LaunchActivity : BaseActivity() {
         }
         applyAppearance()
         renderHome()
+        binding.homeGrid.addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
+            val mode = gridModeFor(
+                (right - left - binding.homeGrid.paddingLeft - binding.homeGrid.paddingRight),
+                (bottom - top - binding.homeGrid.paddingTop - binding.homeGrid.paddingBottom)
+            )
+            if (mode != lastGridMode) {
+                lastGridMode = mode
+                renderHome()
+            }
+        }
     }
 
     override fun onResume() {
@@ -67,21 +79,65 @@ class LaunchActivity : BaseActivity() {
 
     private fun renderHome() {
         val layout = HomeLayoutStore.load(this)
-        binding.homeGrid.rows = HomeLayoutStore.ROWS
+        val mode = currentGridMode()
+        lastGridMode = mode
+        binding.homeGrid.columns = mode.columns
+        binding.homeGrid.rows = mode.rows
+
         val cards = mutableListOf<Pair<View, HomeRegion>>()
-        layout.regions.forEach { region ->
-            val entry = region.entry ?: return@forEach
-            val card = ItemHomeEntryBinding.inflate(
-                layoutInflater,
-                binding.homeGrid,
-                false
-            )
-            styleCard(card, entry, layout.showText, region)
-            card.root.contentDescription = getString(entry.descriptionRes)
-            card.root.setOnClickListener { openEntry(entry) }
-            cards += card.root to region
+        if (mode.adaptive) {
+            // The desktop editor is unavailable in this mode. Fill one
+            // feature per cell of the automatic 4-column, 2-row grid: four on
+            // the top row and the remaining three on the bottom row.
+            layout.entries.forEachIndexed { index, entry ->
+                val region = HomeRegion(
+                    col = index % mode.columns,
+                    row = index / mode.columns,
+                    colSpan = 1,
+                    rowSpan = 1,
+                    entry = entry
+                )
+                cards += createCard(entry, layout.showText, region)
+            }
+        } else {
+            layout.regions.forEach { region ->
+                val entry = region.entry ?: return@forEach
+                cards += createCard(entry, layout.showText, region)
+            }
         }
         binding.homeGrid.setCards(cards)
+    }
+
+    private fun currentGridMode(): HomeGridMode.Mode {
+        val grid = binding.homeGrid
+        return gridModeFor(
+            grid.width - grid.paddingLeft - grid.paddingRight,
+            grid.height - grid.paddingTop - grid.paddingBottom
+        )
+    }
+
+    private fun gridModeFor(width: Int, height: Int): HomeGridMode.Mode {
+        return if (width > 0 && height > 0) {
+            HomeGridMode.resolve(width, height)
+        } else {
+            HomeGridMode.forScreen(this)
+        }
+    }
+
+    private fun createCard(
+        entry: HomeEntry,
+        showText: Boolean,
+        region: HomeRegion
+    ): Pair<View, HomeRegion> {
+        val card = ItemHomeEntryBinding.inflate(
+            layoutInflater,
+            binding.homeGrid,
+            false
+        )
+        styleCard(card, entry, showText, region)
+        card.root.contentDescription = getString(entry.descriptionRes)
+        card.root.setOnClickListener { openEntry(entry) }
+        return card.root to region
     }
 
     private fun styleCard(
@@ -193,6 +249,8 @@ class LaunchActivity : BaseActivity() {
             HomeEntry.SCHEDULE -> ScheduleActivity::class.java
             HomeEntry.ACCOUNTING -> AccountingActivity::class.java
             HomeEntry.LONG_NOTE -> LongNotesActivity::class.java
+            HomeEntry.IMPORTANT_EVENT -> ImportantEventsActivity::class.java
+            HomeEntry.REMEMBER -> RememberActivity::class.java
         }
         startActivity(Intent(this, target))
     }

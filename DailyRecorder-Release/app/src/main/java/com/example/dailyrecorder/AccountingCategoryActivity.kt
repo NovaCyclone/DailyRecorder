@@ -44,6 +44,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+
 /**
  * Categories of the month selected on the accounting screen. Every category
  * lists its bills, and its name and its chart color can be edited.

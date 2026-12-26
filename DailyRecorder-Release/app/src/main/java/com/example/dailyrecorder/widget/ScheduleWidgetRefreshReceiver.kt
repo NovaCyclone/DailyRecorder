@@ -11,9 +11,10 @@ import android.content.Intent
 class ScheduleWidgetRefreshReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        // The actions are system-protected, but checking them keeps a spoofed
-        // broadcast from forcing a widget refresh.
+        // Event boundaries use our own action; the rest are system-protected.
+        // Both are checked so an unrelated broadcast cannot force a refresh.
         when (intent.action) {
+            ScheduleWidgetUpdater.ACTION_REFRESH_WIDGETS,
             Intent.ACTION_BOOT_COMPLETED,
             Intent.ACTION_MY_PACKAGE_REPLACED,
             Intent.ACTION_TIME_CHANGED,

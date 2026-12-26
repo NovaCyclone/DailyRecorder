@@ -24,6 +24,13 @@ class HomeGridLayout @JvmOverloads constructor(
     private val spacing = dp(CARD_SPACING_DP)
     private val regions = mutableMapOf<View, HomeRegion>()
 
+    var columns: Int = HomeLayoutStore.COLUMNS
+        set(value) {
+            field = value.coerceAtLeast(1)
+            requestLayout()
+            invalidate()
+        }
+
     var rows: Int = HomeLayoutStore.ROWS
         set(value) {
             field = value.coerceAtLeast(1)
@@ -83,9 +90,9 @@ class HomeGridLayout @JvmOverloads constructor(
     }
 
     private fun cellWidth(totalWidth: Int): Float {
-        val available = (totalWidth - paddingLeft - paddingRight - spacing * (HomeLayoutStore.COLUMNS - 1))
+        val available = (totalWidth - paddingLeft - paddingRight - spacing * (columns - 1))
             .coerceAtLeast(0)
-        return available / HomeLayoutStore.COLUMNS.toFloat()
+        return available / columns.toFloat()
     }
 
     private fun cellHeight(totalHeight: Int): Float {

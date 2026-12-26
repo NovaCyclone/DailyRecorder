@@ -12,7 +12,8 @@ sealed interface MarkdownBlock {
 
     data class Heading(
         val level: Int,
-        val content: List<MarkdownInline>
+        val content: List<MarkdownInline>,
+        val anchor: String = ""
     ) : MarkdownBlock
 
     data class Paragraph(
@@ -87,6 +88,21 @@ object MarkdownParser {
     private val headingPrefixPattern = Regex("""^#{1,6}\s+""")
     private val quotePrefixPattern = Regex("""^>\s?""")
     private val listPrefixPattern = Regex("""^([-+*]|\d{1,4}[.)])\s+""")
+    private val whitespacePattern = Regex("""\s+""")
+
+    /**
+     * The id an in-page link such as `[返回目录](#目录)` points at for a heading.
+     *
+     * Matching is case insensitive, whitespace becomes `-` and punctuation is
+     * dropped, so `## 1. 主页与入口` is reachable as `#1-主页与入口`.
+     */
+    fun anchor(headingText: String): String =
+        headingText.lowercase()
+            .trim()
+            .replace(whitespacePattern, "-")
+            .filter { it.isLetterOrDigit() || it == '-' || it == '_' }
+            .trim('-')
+            .ifEmpty { "section" }
 
     /** Splits [markdown] into renderable blocks. */
     fun parse(markdown: String): List<MarkdownBlock> {
@@ -94,6 +110,8 @@ object MarkdownParser {
         val lines = normalized.split('\n')
         val blocks = mutableListOf<MarkdownBlock>()
         val paragraph = mutableListOf<String>()
+        // Headings with the same text get -1, -2 ... so every anchor stays unique.
+        val usedAnchors = mutableMapOf<String, Int>()
 
         fun flushParagraph() {
             if (paragraph.isEmpty()) return
@@ -146,9 +164,11 @@ object MarkdownParser {
             val heading = headingPattern.matchEntire(trimmed)
             if (heading != null) {
                 flushParagraph()
+                val content = parseInline(heading.groupValues[2])
                 blocks += MarkdownBlock.Heading(
                     level = heading.groupValues[1].length,
-                    content = parseInline(heading.groupValues[2])
+                    content = content,
+                    anchor = uniqueAnchor(inlinePlainText(content), usedAnchors)
                 )
                 index++
                 continue
@@ -475,6 +495,16 @@ object MarkdownParser {
         return compact.all { it == '-' } ||
             compact.all { it == '*' } ||
             compact.all { it == '_' }
+    }
+
+    private fun uniqueAnchor(
+        headingText: String,
+        used: MutableMap<String, Int>
+    ): String {
+        val base = anchor(headingText)
+        val seen = used.getOrDefault(base, 0)
+        used[base] = seen + 1
+        return if (seen == 0) base else "$base-$seen"
     }
 
     private data class ParsedBracket(

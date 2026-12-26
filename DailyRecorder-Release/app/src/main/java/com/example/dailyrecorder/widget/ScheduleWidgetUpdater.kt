@@ -7,14 +7,10 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.RectF
 import android.os.Build
 import android.view.View
 import android.widget.RemoteViews
 import androidx.core.graphics.ColorUtils
-import androidx.core.graphics.createBitmap
 import com.example.dailyrecorder.R
 import com.example.dailyrecorder.ScheduleActivity
 import com.example.dailyrecorder.data.DiaryDates
@@ -22,24 +18,22 @@ import com.example.dailyrecorder.data.EventRepository
 import com.example.dailyrecorder.data.ScheduleEvent
 import com.example.dailyrecorder.data.ScheduleEventType
 import com.example.dailyrecorder.data.WidgetColorStore
+import com.example.dailyrecorder.security.SecurityModule
+import com.example.dailyrecorder.security.SecurityStore
 import com.example.dailyrecorder.ui.ThemePalette
 import java.util.Calendar
-import kotlin.math.min
-import kotlin.math.roundToInt
 
 /**
- * Renders the three home-screen widgets from the schedule store.
+ * Renders the four home-screen widgets from the schedule store.
  *
  * The card color is shared by every style and comes from 设置 → 小组件设置.
  */
 object ScheduleWidgetUpdater {
 
-    private const val ACTION_REFRESH_WIDGETS =
+    /** App-internal alarm that refreshes the widgets at an event boundary. */
+    const val ACTION_REFRESH_WIDGETS =
         "com.example.dailyrecorder.action.REFRESH_WIDGETS"
     private const val REFRESH_REQUEST_CODE = 41
-
-    /** Longest side of the generated card bitmap, kept well below the Binder limit. */
-    private const val MAX_BACKGROUND_PX = 400f
 
     enum class Style(
         val layout: Int,
@@ -75,6 +69,14 @@ object ScheduleWidgetUpdater {
             upcomingRows = 3,
             defaultWidthDp = 250,
             defaultHeightDp = 110
+        ),
+        MONTH_4X3(
+            R.layout.widget_schedule_4x3,
+            listRows = 0,
+            todayRows = 0,
+            upcomingRows = 0,
+            defaultWidthDp = 250,
+            defaultHeightDp = 180
         )
     }
 
@@ -127,6 +129,14 @@ object ScheduleWidgetUpdater {
             ),
             Style.WIDE_4X2
         )
+        update(
+            context,
+            manager,
+            manager.getAppWidgetIds(
+                ComponentName(context, ScheduleWidget4x3Provider::class.java)
+            ),
+            Style.MONTH_4X3
+        )
     }
 
     fun update(
@@ -137,9 +147,18 @@ object ScheduleWidgetUpdater {
     ) {
         if (appWidgetIds.isEmpty()) return
 
+        if (SecurityStore.hasPin(context) &&
+            SecurityStore.isModuleLocked(context, SecurityModule.SCHEDULE)
+        ) {
+            updateLocked(context, manager, appWidgetIds, style)
+            return
+        }
+
         val cardColor = WidgetColorStore.color(context)
         val contentColor = ThemePalette.contrastOn(cardColor)
-        if (style == Style.WIDE_4X2) {
+        if (style == Style.MONTH_4X3) {
+            updateMonth(context, manager, appWidgetIds, style, cardColor, contentColor)
+        } else if (style == Style.WIDE_4X2) {
             val content = buildWideContent(context)
             appWidgetIds.forEach { appWidgetId ->
                 val (widthDp, heightDp) = widgetSize(manager, appWidgetId, style)
@@ -175,6 +194,151 @@ object ScheduleWidgetUpdater {
             }
         }
         scheduleNextRefresh(context)
+    }
+
+    /**
+     * A locked schedule must not leak event names or times to the home screen.
+     * Every row is hidden and the card explains that the app password is
+     * required.  The normal refresh is paused until the lock is removed.
+     */
+    private fun updateLocked(
+        context: Context,
+        manager: AppWidgetManager,
+        appWidgetIds: IntArray,
+        style: Style
+    ) {
+        if (style == Style.MONTH_4X3) {
+            updateMonthLocked(context, manager, appWidgetIds, style)
+            return
+        }
+        val cardColor = WidgetColorStore.color(context)
+        val contentColor = ThemePalette.contrastOn(cardColor)
+        val secondary = ColorUtils.setAlphaComponent(contentColor, 0xC0)
+        val lockedTitle = context.getString(R.string.security_schedule_widget_locked)
+        val lockedHint = context.getString(R.string.security_schedule_widget_hint)
+
+        appWidgetIds.forEach { appWidgetId ->
+            val (widthDp, heightDp) = widgetSize(manager, appWidgetId, style)
+            val views = RemoteViews(context.packageName, style.layout)
+            applyCardBackground(
+                context,
+                views,
+                R.id.widgetBackground,
+                cardColor,
+                contentColor,
+                widthDp,
+                heightDp
+            )
+
+            if (style == Style.WIDE_4X2) {
+                views.setTextViewText(R.id.widgetTodayHeader, lockedTitle)
+                views.setTextViewText(R.id.widgetUpcomingHeader, lockedTitle)
+                views.setTextColor(R.id.widgetTodayHeader, secondary)
+                views.setTextColor(R.id.widgetUpcomingHeader, secondary)
+                views.setTextViewText(R.id.widgetTodayEmpty, lockedHint)
+                views.setTextColor(R.id.widgetTodayEmpty, secondary)
+                views.setViewVisibility(R.id.widgetTodayEmpty, View.VISIBLE)
+                todayRows().forEach { row -> views.setViewVisibility(row.row, View.GONE) }
+                upcomingRows().forEach { row -> views.setViewVisibility(row.row, View.GONE) }
+                listOf(
+                    R.id.widgetTodayDivider1,
+                    R.id.widgetTodayDivider2,
+                    R.id.widgetTodayDivider3,
+                    R.id.widgetUpcomingDivider1,
+                    R.id.widgetUpcomingDivider2
+                ).forEach { id -> views.setViewVisibility(id, View.GONE) }
+            } else {
+                views.setTextViewText(R.id.widgetHeader, lockedTitle)
+                views.setTextViewText(R.id.widgetEmpty, lockedHint)
+                views.setTextColor(R.id.widgetHeader, secondary)
+                views.setTextColor(R.id.widgetEmpty, secondary)
+                views.setViewVisibility(R.id.widgetEmpty, View.VISIBLE)
+                listRows(style).forEach { row -> views.setViewVisibility(row.row, View.GONE) }
+                dividerIds(style.listRows).forEach { id ->
+                    views.setViewVisibility(id, View.GONE)
+                }
+            }
+
+            applyOpenScheduleIntent(context, views, style)
+            manager.updateAppWidget(appWidgetId, views)
+        }
+    }
+
+    /**
+     * 4x3: the current month with every day's events under its date, drawn from
+     * the same 6x7 grid the schedule screen uses.
+     */
+    private fun updateMonth(
+        context: Context,
+        manager: AppWidgetManager,
+        appWidgetIds: IntArray,
+        style: Style,
+        cardColor: Int,
+        contentColor: Int
+    ) {
+        val today = DiaryDates.today()
+        val year = DiaryDates.yearOf(today)
+        val month = DiaryDates.monthNumber(today)
+        val eventsByDate = EventRepository.from(context)
+            .eventsInMonth(year, month)
+            .groupBy { event -> event.date }
+        val monthTitle = context.getString(R.string.calendar_year_month, year, month)
+
+        appWidgetIds.forEach { appWidgetId ->
+            val (widthDp, heightDp) = widgetSize(manager, appWidgetId, style)
+            val views = RemoteViews(context.packageName, style.layout)
+            views.setImageViewBitmap(
+                R.id.widgetBackground,
+                MonthWidgetRenderer.monthBitmap(
+                    context = context,
+                    year = year,
+                    month = month,
+                    today = today,
+                    eventsByDate = eventsByDate,
+                    cardColor = cardColor,
+                    contentColor = contentColor,
+                    widthDp = widthDp,
+                    heightDp = heightDp
+                )
+            )
+            views.setContentDescription(
+                R.id.widgetRoot,
+                context.getString(R.string.widget_month_content_description, monthTitle)
+            )
+            applyOpenScheduleIntent(context, views, style)
+            manager.updateAppWidget(appWidgetId, views)
+        }
+    }
+
+    /** Locked month widget: a card with the hint instead of the calendar. */
+    private fun updateMonthLocked(
+        context: Context,
+        manager: AppWidgetManager,
+        appWidgetIds: IntArray,
+        style: Style
+    ) {
+        val cardColor = WidgetColorStore.color(context)
+        val contentColor = ThemePalette.contrastOn(cardColor)
+        val description = context.getString(R.string.security_schedule_widget_locked) +
+            "，" + context.getString(R.string.security_schedule_widget_hint)
+
+        appWidgetIds.forEach { appWidgetId ->
+            val (widthDp, heightDp) = widgetSize(manager, appWidgetId, style)
+            val views = RemoteViews(context.packageName, style.layout)
+            views.setImageViewBitmap(
+                R.id.widgetBackground,
+                MonthWidgetRenderer.lockedBitmap(
+                    context = context,
+                    cardColor = cardColor,
+                    contentColor = contentColor,
+                    widthDp = widthDp,
+                    heightDp = heightDp
+                )
+            )
+            views.setContentDescription(R.id.widgetRoot, description)
+            applyOpenScheduleIntent(context, views, style)
+            manager.updateAppWidget(appWidgetId, views)
+        }
     }
 
     /** 2x2 and 2x3: today's remaining events followed by future events. */
@@ -638,36 +802,13 @@ object ScheduleWidgetUpdater {
         heightDp: Int,
         cardColor: Int,
         contentColor: Int
-    ): Bitmap {
-        val density = context.resources.displayMetrics.density
-        val rawWidth = (widthDp * density).coerceAtLeast(1f)
-        val rawHeight = (heightDp * density).coerceAtLeast(1f)
-        val scale = min(1f, MAX_BACKGROUND_PX / maxOf(rawWidth, rawHeight))
-        val width = (rawWidth * scale).roundToInt().coerceAtLeast(1)
-        val height = (rawHeight * scale).roundToInt().coerceAtLeast(1)
-        val radius = min(18f * density * scale, min(width, height) / 2f)
-        val strokeWidth = (1f * density * scale).coerceAtLeast(1f)
-
-        val bitmap = createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        bitmap.density = context.resources.displayMetrics.densityDpi
-        val canvas = Canvas(bitmap)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val bounds = RectF(
-            strokeWidth / 2f,
-            strokeWidth / 2f,
-            width - strokeWidth / 2f,
-            height - strokeWidth / 2f
-        )
-
-        paint.color = cardColor
-        canvas.drawRoundRect(bounds, radius, radius, paint)
-
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = strokeWidth
-        paint.color = ColorUtils.setAlphaComponent(contentColor, 0x1F)
-        canvas.drawRoundRect(bounds, radius, radius, paint)
-        return bitmap
-    }
+    ): Bitmap = WidgetCardBitmap.create(
+        context = context,
+        widthDp = widthDp,
+        heightDp = heightDp,
+        cardColor = cardColor,
+        contentColor = contentColor
+    )
 
     /**
      * Widgets only change when a today's event ends (or at midnight). Refresh

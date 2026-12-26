@@ -22,6 +22,7 @@ import com.example.dailyrecorder.data.BackgroundStore
 import com.example.dailyrecorder.data.BorderColorStore
 import com.example.dailyrecorder.data.BitmapDecoder
 import com.example.dailyrecorder.data.CardStyleStore
+import com.example.dailyrecorder.data.EditorBackgroundStore
 import com.example.dailyrecorder.data.MonetColorExtractor
 import com.example.dailyrecorder.data.MonetPaletteStore
 import com.example.dailyrecorder.data.PreviewColorStore
@@ -66,6 +67,7 @@ class AppearanceSettingsActivity : BaseActivity() {
         refreshBackgroundPreview()
         rebuildAllColorSections()
         syncTransparencySwitch()
+        syncEditorBackgroundSwitch()
 
         binding.selectBackgroundButton.setOnClickListener {
             backgroundPicker.launch("image/*")
@@ -130,6 +132,9 @@ class AppearanceSettingsActivity : BaseActivity() {
             CardStyleStore.setOpaque(this, checked)
             applyCardSurfaceStyles()
         }
+        binding.editorBackgroundSwitch.setOnCheckedChangeListener { _, checked ->
+            onEditorBackgroundChanged(checked)
+        }
         binding.themeModeCard.setOnClickListener {
             showThemeModeDialog()
         }
@@ -138,10 +143,11 @@ class AppearanceSettingsActivity : BaseActivity() {
     override fun onResume() {
         super.onResume()
         applyAppearance()
-        BackgroundUi.apply(this, binding.backgroundImage, binding.backgroundScrim)
+        BackgroundUi.applyEditorBackground(this, binding.backgroundImage, binding.backgroundScrim)
         refreshBackgroundPreview()
         rebuildAllColorSections()
         syncTransparencySwitch()
+        syncEditorBackgroundSwitch()
         updateThemeModeSubtitle()
     }
 
@@ -160,6 +166,7 @@ class AppearanceSettingsActivity : BaseActivity() {
             binding.themeTitle,
             binding.cardColorTitle,
             binding.transparencyTitle,
+            binding.editorBackgroundTitle,
             binding.borderColorTitle,
             binding.subtitleColorTitle,
             binding.lightAltColorTitle,
@@ -217,6 +224,7 @@ class AppearanceSettingsActivity : BaseActivity() {
         AppearanceCards.styleCard(binding.backgroundCard, this)
         AppearanceCards.styleCard(binding.previewSampleCard, this)
         AppearanceCards.styleCard(binding.transparencyCard, this)
+        AppearanceCards.styleCard(binding.editorBackgroundCard, this)
         AppearanceCards.styleCard(binding.themeModeCard, this)
 
         val muted = AppearanceCards.mutedContentColor(this)
@@ -266,6 +274,23 @@ class AppearanceSettingsActivity : BaseActivity() {
                 applyCardSurfaceStyles()
             }
         }
+    }
+
+    private fun syncEditorBackgroundSwitch() {
+        val enabled = EditorBackgroundStore.isEnabled(this)
+        if (binding.editorBackgroundSwitch.isChecked != enabled) {
+            binding.editorBackgroundSwitch.setOnCheckedChangeListener(null)
+            binding.editorBackgroundSwitch.isChecked = enabled
+            binding.editorBackgroundSwitch.setOnCheckedChangeListener { _, checked ->
+                onEditorBackgroundChanged(checked)
+            }
+        }
+    }
+
+    /** Repaints this page right away when "背景图应用至编辑页" flips. */
+    private fun onEditorBackgroundChanged(enabled: Boolean) {
+        EditorBackgroundStore.setEnabled(this, enabled)
+        BackgroundUi.applyEditorBackground(this, binding.backgroundImage, binding.backgroundScrim)
     }
 
     // ---------------------------------------------------------------------
@@ -320,7 +345,7 @@ class AppearanceSettingsActivity : BaseActivity() {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 if (saved) {
                     refreshBackgroundPreview()
-                    BackgroundUi.apply(this, binding.backgroundImage, binding.backgroundScrim)
+                    BackgroundUi.applyEditorBackground(this, binding.backgroundImage, binding.backgroundScrim)
                     Toast.makeText(this, R.string.background_saved, Toast.LENGTH_SHORT).show()
                 } else {
                     Toast.makeText(
@@ -341,7 +366,7 @@ class AppearanceSettingsActivity : BaseActivity() {
             .setPositiveButton(R.string.image_delete_confirm) { _, _ ->
                 val cleared = BackgroundStore.from(this).clear()
                 refreshBackgroundPreview()
-                BackgroundUi.apply(this, binding.backgroundImage, binding.backgroundScrim)
+                BackgroundUi.applyEditorBackground(this, binding.backgroundImage, binding.backgroundScrim)
                 Toast.makeText(
                     this,
                     if (cleared) {

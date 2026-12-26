@@ -16,19 +16,24 @@ class HomeDefaultsTest {
         listOf(region.col, region.row, region.colSpan, region.rowSpan)
 
     @Test
-    fun `default home layout arranges the four entries`() {
+    fun `default home layout arranges every entry`() {
         val entries = HomeEntry.values().toList()
         val regions = HomeLayoutStore.defaultRegions(entries)
 
         assertEquals(entries.size, regions.size)
         assertEquals(listOf(0, 0, 2, 2), box(regions.single { it.entry == HomeEntry.DIARY }))
-        assertEquals(listOf(2, 0, 1, 2), box(regions.single { it.entry == HomeEntry.ACCOUNTING }))
-        assertEquals(listOf(0, 2, 1, 2), box(regions.single { it.entry == HomeEntry.LONG_NOTE }))
-        assertEquals(listOf(1, 2, 2, 2), box(regions.single { it.entry == HomeEntry.SCHEDULE }))
-
-        // The shipped desktop leaves the two bottom rows empty.
+        assertEquals(listOf(0, 3, 1, 2), box(regions.single { it.entry == HomeEntry.ACCOUNTING }))
         assertEquals(
-            HomeLayoutStore.ROWS - 2,
+            listOf(0, 2, 1, 1),
+            box(regions.single { it.entry == HomeEntry.IMPORTANT_EVENT })
+        )
+        assertEquals(listOf(1, 2, 2, 2), box(regions.single { it.entry == HomeEntry.SCHEDULE }))
+        assertEquals(listOf(1, 4, 2, 1), box(regions.single { it.entry == HomeEntry.LONG_NOTE }))
+        assertEquals(listOf(2, 1, 1, 1), box(regions.single { it.entry == HomeEntry.REMEMBER }))
+
+        // The shipped desktop leaves the bottom row free.
+        assertEquals(
+            HomeLayoutStore.ROWS - 1,
             regions.maxOf { region -> region.row + region.rowSpan }
         )
         assertNotNull(HomeLayoutStore.validateRegions(entries, regions))
@@ -48,7 +53,7 @@ class HomeDefaultsTest {
     @Test
     fun `areas without an entry are rejected`() {
         val entries = listOf(HomeEntry.DIARY)
-        val regions = listOf(HomeRegion(0, 0, 3, 6))
+        val regions = listOf(HomeRegion(0, 0, 3, HomeLayoutStore.ROWS))
 
         assertNull(HomeLayoutStore.validateRegions(entries, regions))
     }

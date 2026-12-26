@@ -28,4 +28,11 @@
         android:icon="@drawable/ic_add"
         android:title="@string/action_new"
         app:showAsAction="always" />
+
+    <item
+        android:id="@+id/action_new_category"
+        android:icon="@drawable/ic_add"
+        android:title="@string/note_category_new"
+        android:visible="false"
+        app:showAsAction="always" />
 </menu>

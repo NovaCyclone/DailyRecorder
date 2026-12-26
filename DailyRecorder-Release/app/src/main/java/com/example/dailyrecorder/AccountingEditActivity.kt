@@ -104,7 +104,7 @@ class AccountingEditActivity : BaseActivity() {
         }
         updateCategoryButton()
         applyAppearance()
-        BackgroundUi.apply(this, binding.backgroundImage, binding.backgroundScrim)
+        BackgroundUi.applyEditorBackground(this, binding.backgroundImage, binding.backgroundScrim)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

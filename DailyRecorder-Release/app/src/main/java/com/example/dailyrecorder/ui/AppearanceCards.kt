@@ -65,7 +65,7 @@ object AppearanceCards {
     fun chartColor(context: Context, color: Int, alpha: Int = 0xFF): Int =
         ColorUtils.setAlphaComponent(color, (alpha * chartAlpha(context)) / 0xFF)
 
-    /** White chip used behind the diary / check-in time label. */
+    /** White chip used behind the diary time label. */
     fun timeChipDrawable(
         context: Context,
         strokeWidthDp: Float,

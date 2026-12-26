@@ -54,7 +54,7 @@ class AccountingChartActivity : BaseActivity() {
     override fun onResume() {
         super.onResume()
         applyAppearance()
-        BackgroundUi.apply(this, binding.backgroundImage, binding.backgroundScrim)
+        BackgroundUi.applyEditorBackground(this, binding.backgroundImage, binding.backgroundScrim)
         buildCharts()
     }
 

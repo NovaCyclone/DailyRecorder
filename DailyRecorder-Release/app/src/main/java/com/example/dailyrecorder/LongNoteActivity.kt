@@ -6,7 +6,10 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.text.Editable
+import android.text.Spannable
+import android.text.SpannableString
 import android.text.TextWatcher
+import android.text.style.ForegroundColorSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.inputmethod.InputMethodManager
@@ -20,13 +23,20 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
 import com.example.dailyrecorder.data.BitmapDecoder
 import com.example.dailyrecorder.data.ImageFileTypes
+import com.example.dailyrecorder.data.LongNoteLockState
 import com.example.dailyrecorder.data.LongNoteRepository
+import com.example.dailyrecorder.data.NoteCategoryRef
+import com.example.dailyrecorder.data.NoteCategoryStore
 import com.example.dailyrecorder.data.WordCount
 import com.example.dailyrecorder.databinding.ActivityLongNoteBinding
 import com.example.dailyrecorder.markdown.MarkdownParser
 import com.example.dailyrecorder.ui.AppearanceCards
 import com.example.dailyrecorder.ui.BackgroundUi
 import com.example.dailyrecorder.ui.BaseActivity
+import com.example.dailyrecorder.ui.CategoryUi
+import com.example.dailyrecorder.security.SecuritySession
+import com.example.dailyrecorder.security.SecurityStore
+import com.example.dailyrecorder.security.SecurityWork
 import com.example.dailyrecorder.ui.ImagePreviewDialog
 import com.example.dailyrecorder.ui.ThemeUi
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -80,12 +90,16 @@ class LongNoteActivity : BaseActivity() {
 
     private lateinit var binding: ActivityLongNoteBinding
     private lateinit var repository: LongNoteRepository
+    private lateinit var categoryStore: NoteCategoryStore
 
     private var id = -1
     private var isNew = false
     private var mode = Mode.EDIT
     private var currentTitle = ""
     private var currentContent = ""
+    private var currentSecurity = LongNoteLockState.NORMAL
+    private var contentLoaded = false
+    private var securityChangeRunning = false
     private var lastImageSignature: String? = null
     private var suppressImageStripRefresh = false
     private val formatButtons = mutableListOf<TextView>()
@@ -133,6 +147,18 @@ class LongNoteActivity : BaseActivity() {
         setContentView(binding.root)
         applyEdgeToEdge(binding.contentRoot, binding.appBar, handleIme = true)
         repository = LongNoteRepository.from(this)
+        categoryStore = NoteCategoryStore.from(this, NoteCategoryStore.LONG_NOTE_ROOT)
+
+        val requestedId = savedInstanceState?.getInt(STATE_ID, -1)
+            ?: intent.getIntExtra(EXTRA_ID, -1)
+        if (requestedId > 0) {
+            val state = repository.readState(requestedId)
+            if (state.isProtected && !SecuritySession.isLongNoteUnlocked(requestedId)) {
+                toast(R.string.long_note_locked_need_password)
+                finish()
+                return
+            }
+        }
 
         restoreOrPrepareState(savedInstanceState)
         if (id <= 0 || isFinishing) return
@@ -140,6 +166,7 @@ class LongNoteActivity : BaseActivity() {
         setupToolbar()
         applyAppearance()
         setupFormatBar()
+        setupCategoryRow()
         binding.titleEdit.addTextChangedListener(titleWatcher)
         binding.editText.addTextChangedListener(imageWatcher)
         render(showKeyboard = savedInstanceState == null && mode == Mode.EDIT)
@@ -148,8 +175,67 @@ class LongNoteActivity : BaseActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (contentLoaded &&
+            currentSecurity.isProtected &&
+            !SecuritySession.isLongNoteUnlocked(id)
+        ) {
+            finish()
+            return
+        }
         applyAppearance()
-        BackgroundUi.apply(this, binding.backgroundImage, binding.backgroundScrim)
+        BackgroundUi.applyEditorBackground(this, binding.backgroundImage, binding.backgroundScrim)
+        refreshCategoryChip()
+    }
+
+    // ---------------------------------------------------------------------
+    // Category
+    // ---------------------------------------------------------------------
+
+    private fun setupCategoryRow() {
+        binding.categoryChip.setOnClickListener { showCategoryPicker() }
+    }
+
+    private fun refreshCategoryChip() {
+        if (!::binding.isInitialized || id <= 0) return
+        val categories = categoryStore.categories()
+        val category = categoryStore.resolve(repository.readCategory(id))
+        val name = category?.name ?: getString(R.string.note_category_uncategorized)
+        val color = CategoryUi.colorOf(this, category, categories)
+        val label = SpannableString("● $name")
+        label.setSpan(
+            ForegroundColorSpan(color),
+            0,
+            1,
+            Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+        )
+        binding.categoryChip.text = label
+    }
+
+    private fun showCategoryPicker() {
+        if (id <= 0) return
+        val categories = categoryStore.categories()
+        val current = categoryStore.resolve(repository.readCategory(id))
+        val labels = buildList {
+            add(getString(R.string.note_category_uncategorized))
+            addAll(categories.map { category -> category.name })
+        }
+        val checked = (categories.indexOfFirst { category -> category.id == current?.id } + 1)
+            .coerceIn(0, labels.lastIndex)
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.note_category_label)
+            .setSingleChoiceItems(labels.toTypedArray(), checked) { dialog, which ->
+                val reference = if (which == 0) {
+                    null
+                } else {
+                    val category = categories[which - 1]
+                    NoteCategoryRef(category.id, category.name)
+                }
+                repository.writeCategory(id, reference)
+                refreshCategoryChip()
+                dialog.dismiss()
+            }
+            .setNegativeButton(R.string.dialog_cancel, null)
+            .show()
     }
 
     private fun applyAppearance() {
@@ -158,6 +244,7 @@ class LongNoteActivity : BaseActivity() {
         val subtitle = AppearanceCards.subtitleColor(this)
         binding.titleLabel.setTextColor(subtitle)
         binding.wordCount.setTextColor(subtitle)
+        binding.categoryChip.setTextColor(subtitle)
         formatButtons.forEach { button -> button.setTextColor(subtitle) }
     }
 
@@ -179,6 +266,11 @@ class LongNoteActivity : BaseActivity() {
 
                 R.id.action_delete -> {
                     confirmDeleteNote()
+                    true
+                }
+
+                R.id.action_security -> {
+                    showSecurityDialog()
                     true
                 }
 
@@ -214,17 +306,87 @@ class LongNoteActivity : BaseActivity() {
             repository.ensureEmpty(id)
         }
 
+        currentSecurity = repository.readState(id)
         val storedContent = if (savedInstanceState == null) repository.readContent(id) else null
         currentTitle = savedInstanceState?.getString(STATE_TITLE) ?: storedContent?.title.orEmpty()
         currentContent = savedInstanceState?.getString(STATE_CONTENT)
             ?: storedContent?.body.orEmpty()
+        contentLoaded = true
         lastImageSignature = null
+    }
+
+    private fun showSecurityDialog() {
+        if (!SecurityStore.hasPin(this)) {
+            MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.long_note_security_title)
+                .setMessage(R.string.diary_security_need_pin)
+                .setPositiveButton(R.string.security_confirm, null)
+                .show()
+            return
+        }
+        val options = arrayOf(
+            getString(R.string.diary_security_hidden),
+            getString(R.string.diary_security_locked),
+            getString(R.string.diary_security_normal)
+        )
+        val checked = when (currentSecurity) {
+            LongNoteLockState.HIDDEN -> 0
+            LongNoteLockState.LOCKED -> 1
+            LongNoteLockState.NORMAL -> 2
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.long_note_security_title)
+            .setSingleChoiceItems(options, checked) { dialog, which ->
+                dialog.dismiss()
+                val target = when (which) {
+                    0 -> LongNoteLockState.HIDDEN
+                    1 -> LongNoteLockState.LOCKED
+                    else -> LongNoteLockState.NORMAL
+                }
+                applySecurityState(target)
+            }
+            .setNegativeButton(R.string.security_cancel, null)
+            .show()
+    }
+
+    private fun applySecurityState(target: LongNoteLockState) {
+        if (target == currentSecurity) return
+        if (mode == Mode.EDIT) captureEditor()
+        if (!saveContent()) {
+            toast(R.string.save_failed)
+            return
+        }
+        securityChangeRunning = true
+        val progress = MaterialAlertDialogBuilder(this)
+            .setMessage(R.string.security_working)
+            .setCancelable(false)
+            .create()
+        progress.show()
+        SecurityWork.run(task = { repository.setState(id, target) }) result@{ result ->
+            securityChangeRunning = false
+            if (isFinishing || isDestroyed) return@result
+            progress.dismiss()
+            if (!result.getOrDefault(false)) {
+                toast(R.string.diary_security_failed)
+                return@result
+            }
+            currentSecurity = target
+            if (target != LongNoteLockState.NORMAL) {
+                toast(R.string.diary_security_saved)
+                mode = Mode.VIEW
+                finish()
+            } else {
+                toast(R.string.diary_security_saved)
+                render(showKeyboard = false)
+            }
+        }
     }
 
     private fun render(showKeyboard: Boolean) {
         val editing = mode == Mode.EDIT
         binding.titleBar.isVisible = editing
         binding.titleDivider.isVisible = editing
+        binding.categoryRow.isVisible = editing
         binding.viewScroll.isVisible = !editing
         binding.editText.isVisible = editing
         binding.editFormatDivider.isVisible = editing
@@ -253,6 +415,7 @@ class LongNoteActivity : BaseActivity() {
             renderReadOnly()
             updateWordCount()
         }
+        refreshCategoryChip()
         updateModeAction()
     }
 
@@ -325,6 +488,7 @@ class LongNoteActivity : BaseActivity() {
     }
 
     private fun deleteNote() {
+        captureEditor()
         if (repository.delete(id)) {
             // Prevent onPause from saving the editor back after the files are gone.
             mode = Mode.VIEW
@@ -340,16 +504,16 @@ class LongNoteActivity : BaseActivity() {
     }
 
     /** Saves the note, or deletes it when it is still completely empty. */
-    private fun saveContent(): Boolean {
-        return if (currentTitle.isBlank() && currentContent.isBlank()) {
+    private fun saveContent(): Boolean =
+        if (currentTitle.isBlank() && currentContent.isBlank()) {
             repository.delete(id)
         } else {
             repository.save(id, currentTitle, currentContent)
         }
-    }
 
     private fun finishWithSave() {
         if (isFinishing) return
+        if (securityChangeRunning) return
 
         if (mode == Mode.EDIT) {
             captureEditor()
@@ -365,14 +529,14 @@ class LongNoteActivity : BaseActivity() {
 
     override fun onPause() {
         super.onPause()
-        if (mode == Mode.EDIT) {
+        if (mode == Mode.EDIT && !securityChangeRunning) {
             captureEditor()
             saveContent()
         }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
-        if (mode == Mode.EDIT) {
+        if (mode == Mode.EDIT && !securityChangeRunning) {
             captureEditor()
         }
         outState.putInt(STATE_ID, id)

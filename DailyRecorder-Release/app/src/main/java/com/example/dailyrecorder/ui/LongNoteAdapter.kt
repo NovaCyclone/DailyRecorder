@@ -7,11 +7,15 @@ import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.example.dailyrecorder.R
+import androidx.core.view.isVisible
 import com.example.dailyrecorder.data.LongNoteEntry
+import com.example.dailyrecorder.data.LongNoteLockState
+import com.example.dailyrecorder.data.NoteCategoryRef
 import com.example.dailyrecorder.databinding.ItemLongNoteBinding
 
 /** List version of the long-note screen. Cards match the diary list styling. */
 class LongNoteAdapter(
+    private val categoryResolver: (NoteCategoryRef?) -> CategoryBadge? = { null },
     private val onOpen: (LongNoteEntry) -> Unit
 ) : ListAdapter<LongNoteEntry, LongNoteAdapter.LongNoteViewHolder>(LongNoteDiff) {
 
@@ -21,7 +25,7 @@ class LongNoteAdapter(
             parent,
             false
         )
-        return LongNoteViewHolder(binding, onOpen)
+        return LongNoteViewHolder(binding, onOpen, categoryResolver)
     }
 
     override fun onBindViewHolder(holder: LongNoteViewHolder, position: Int) {
@@ -30,7 +34,8 @@ class LongNoteAdapter(
 
     class LongNoteViewHolder(
         private val binding: ItemLongNoteBinding,
-        private val onOpen: (LongNoteEntry) -> Unit
+        private val onOpen: (LongNoteEntry) -> Unit,
+        private val categoryResolver: (NoteCategoryRef?) -> CategoryBadge?
     ) : RecyclerView.ViewHolder(binding.root) {
 
         private var entry: LongNoteEntry? = null
@@ -55,11 +60,28 @@ class LongNoteAdapter(
             } else {
                 context.getString(R.string.long_note_untitled)
             }
-            binding.wordCount.text = context.resources.getQuantityString(
-                R.plurals.word_count,
-                item.wordCount,
-                item.wordCount
+            binding.lockIcon.isVisible = item.security != LongNoteLockState.NORMAL
+            binding.lockIcon.setImageResource(
+                if (item.security == LongNoteLockState.HIDDEN) {
+                    R.drawable.ic_eye_off
+                } else {
+                    R.drawable.ic_lock
+                }
             )
+            binding.lockIcon.contentDescription = if (item.security == LongNoteLockState.HIDDEN) {
+                context.getString(R.string.diary_hidden_content_description)
+            } else {
+                context.getString(R.string.diary_locked_content_description)
+            }
+            binding.wordCount.text = when (item.security) {
+                LongNoteLockState.LOCKED -> context.getString(R.string.diary_locked_word_count)
+                LongNoteLockState.HIDDEN -> context.getString(R.string.diary_hidden_word_count)
+                LongNoteLockState.NORMAL -> context.resources.getQuantityString(
+                    R.plurals.word_count,
+                    item.wordCount,
+                    item.wordCount
+                )
+            }
             binding.root.contentDescription = if (item.hasTitle) {
                 context.resources.getQuantityString(
                     R.plurals.long_note_item_content_description,
@@ -73,6 +95,14 @@ class LongNoteAdapter(
                     item.wordCount,
                     item.wordCount
                 )
+            }
+            val category = categoryResolver(item.category)
+            binding.categoryRow.isVisible = category != null
+            if (category != null) {
+                binding.categoryName.setTextColor(AppearanceCards.mutedContentColor(context))
+                binding.categoryName.text = category.name
+                binding.categoryDot.backgroundTintList =
+                    ColorStateList.valueOf(category.color)
             }
         }
     }

@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- Lets the alarm receiver open the ringing screen from the background. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission
         android:name="android.permission.SCHEDULE_EXACT_ALARM"
         android:maxSdkVersion="32" />
@@ -43,6 +45,21 @@
             android:label="@string/diary_title"
             android:parentActivityName=".LaunchActivity"
             android:resizeableActivity="true"
+            android:theme="@style/Theme.DailyRecorder"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".CategoryDiariesActivity"
+            android:exported="false"
+            android:label="@string/diary_title"
+            android:parentActivityName=".MainActivity"
+            android:theme="@style/Theme.DailyRecorder" />
+
+        <activity
+            android:name=".CategoryNotesActivity"
+            android:exported="false"
+            android:label="@string/long_note_title"
+            android:parentActivityName=".LongNotesActivity"
             android:theme="@style/Theme.DailyRecorder" />
 
         <activity
@@ -59,14 +76,13 @@
             android:parentActivityName=".LaunchActivity"
             android:theme="@style/Theme.DailyRecorder" />
 
-
-
         <activity
             android:name=".LongNotesActivity"
             android:exported="false"
             android:label="@string/long_note_title"
             android:parentActivityName=".LaunchActivity"
-            android:theme="@style/Theme.DailyRecorder" />
+            android:theme="@style/Theme.DailyRecorder"
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".LongNoteActivity"
@@ -75,6 +91,88 @@
             android:parentActivityName=".LongNotesActivity"
             android:theme="@style/Theme.DailyRecorder"
             android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".ImportantEventsActivity"
+            android:exported="false"
+            android:label="@string/important_event_title"
+            android:parentActivityName=".LaunchActivity"
+            android:theme="@style/Theme.DailyRecorder" />
+
+        <activity
+            android:name=".ImportantEventSearchActivity"
+            android:exported="false"
+            android:label="@string/important_event_search_title"
+            android:parentActivityName=".ImportantEventsActivity"
+            android:theme="@style/Theme.DailyRecorder" />
+
+        <activity
+            android:name=".ImportantEventEditActivity"
+            android:exported="false"
+            android:label="@string/important_event_title"
+            android:parentActivityName=".ImportantEventsActivity"
+            android:theme="@style/Theme.DailyRecorder"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".ImportantEventOccurrenceEditActivity"
+            android:exported="false"
+            android:label="@string/important_event_title"
+            android:parentActivityName=".DiaryActivity"
+            android:theme="@style/Theme.DailyRecorder"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".RememberActivity"
+            android:exported="false"
+            android:label="@string/remember_title"
+            android:parentActivityName=".LaunchActivity"
+            android:theme="@style/Theme.DailyRecorder" />
+
+        <activity
+            android:name=".RememberDetailActivity"
+            android:exported="false"
+            android:label="@string/remember_title"
+            android:parentActivityName=".RememberActivity"
+            android:theme="@style/Theme.DailyRecorder" />
+
+        <activity
+            android:name=".RememberEditActivity"
+            android:exported="false"
+            android:label="@string/remember_title"
+            android:parentActivityName=".RememberActivity"
+            android:theme="@style/Theme.DailyRecorder"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".RememberDataEditActivity"
+            android:exported="false"
+            android:label="@string/remember_new_data_title"
+            android:parentActivityName=".RememberDetailActivity"
+            android:theme="@style/Theme.DailyRecorder"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".RememberDataDetailActivity"
+            android:exported="false"
+            android:label="@string/remember_data_detail_title"
+            android:parentActivityName=".RememberDetailActivity"
+            android:theme="@style/Theme.DailyRecorder" />
+
+        <activity
+            android:name=".RememberSearchActivity"
+            android:exported="false"
+            android:label="@string/remember_search_title"
+            android:parentActivityName=".RememberDetailActivity"
+            android:theme="@style/Theme.DailyRecorder"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".RememberReciteActivity"
+            android:exported="false"
+            android:label="@string/remember_recite_title"
+            android:parentActivityName=".RememberDetailActivity"
+            android:theme="@style/Theme.DailyRecorder" />
 
         <activity
             android:name=".AccountingActivity"
@@ -112,7 +210,6 @@
             android:parentActivityName=".AccountingActivity"
             android:theme="@style/Theme.DailyRecorder"
             android:windowSoftInputMode="adjustResize" />
-
 
         <activity
             android:name=".EventEditActivity"
@@ -161,12 +258,35 @@
             android:windowSoftInputMode="adjustResize" />
 
         <activity
-            android:name=".QuickDiaryActivity"
+            android:name=".ForgotPasswordActivity"
             android:exported="false"
-            android:label="@string/quick_diary_title"
-            android:parentActivityName=".DiaryActivity"
-            android:theme="@style/Theme.DailyRecorder" />
+            android:label="@string/forgot_title"
+            android:parentActivityName=".PinActivity"
+            android:theme="@style/Theme.DailyRecorder"
+            android:windowSoftInputMode="adjustResize" />
 
+        <activity
+            android:name=".RecoveryQuestionsActivity"
+            android:exported="false"
+            android:label="@string/recovery_questions_title"
+            android:parentActivityName=".PasswordSettingsActivity"
+            android:theme="@style/Theme.DailyRecorder"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".PinActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:theme="@style/Theme.DailyRecorder"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".PasswordSettingsActivity"
+            android:exported="false"
+            android:label="@string/settings_security_title"
+            android:parentActivityName=".SettingsActivity"
+            android:theme="@style/Theme.DailyRecorder"
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".SettingsActivity"
@@ -174,8 +294,6 @@
             android:label="@string/settings_title"
             android:parentActivityName=".LaunchActivity"
             android:theme="@style/Theme.DailyRecorder" />
-
-
 
         <activity
             android:name=".HomeLayoutActivity"
@@ -253,6 +371,19 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/schedule_widget_4x2_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.ScheduleWidget4x3Provider"
+            android:exported="false"
+            android:label="@string/widget_4x3_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/schedule_widget_4x3_info" />
         </receiver>
 
         <service

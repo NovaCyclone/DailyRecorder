@@ -5,6 +5,14 @@
     tools:ignore="AlwaysShowAction">
 
     <item
+        android:id="@+id/action_security"
+        android:icon="@drawable/ic_lock"
+        android:iconTint="@color/white"
+        android:title="@string/diary_security_action"
+        app:showAsAction="always"
+        tools:targetApi="26" />
+
+    <item
         android:id="@+id/action_insert_image"
         android:icon="@drawable/ic_image"
         android:iconTint="@color/white"

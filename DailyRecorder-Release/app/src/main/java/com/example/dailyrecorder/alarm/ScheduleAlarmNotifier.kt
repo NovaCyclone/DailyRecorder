@@ -111,9 +111,11 @@ object ScheduleAlarmNotifier {
 
         postNotification(context, notificationId(event.id), notification)
 
-        // Full-screen intents can be blocked by the user or the OEM. Trying the
-        // activity directly is harmless (singleTop keeps it to one screen) and
-        // keeps the reminder visible on those devices.
+        // A full-screen intent only takes over while the screen is off or the
+        // device is locked; when it is unlocked the system shows the heads-up
+        // notification instead. With "display over other apps" granted the app
+        // may open the ringing screen from the background, so try that as well
+        // (singleTop keeps it to one screen).
         runCatching { context.startActivity(ringingIntent) }
     }
 

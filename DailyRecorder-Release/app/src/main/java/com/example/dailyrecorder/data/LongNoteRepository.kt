@@ -1,6 +1,7 @@
 package com.example.dailyrecorder.data
 
 import android.content.Context
+import com.example.dailyrecorder.security.Vault
 import java.io.File
 import java.io.InputStream
 import java.util.Locale
@@ -16,7 +17,9 @@ data class LongNoteEntry(
     val title: String,
     val wordCount: Int,
     val file: File,
-    val lastModified: Long
+    val lastModified: Long,
+    val security: LongNoteLockState = LongNoteLockState.NORMAL,
+    val category: NoteCategoryRef? = null
 ) {
     val hasTitle: Boolean
         get() = title.isNotBlank()
@@ -35,22 +38,30 @@ data class LongNoteContent(
  * ```
  * <root>/1.txt       body
  * <root>/1.title     optional title (may be empty)
+ * <root>/1.security  lock/hidden state
  * <root>/1-001.jpg   images referenced by the Markdown body
  * ```
- *
- * The txt files are numbered from 1 upwards. A new note always receives a
- * fresh, higher number, so an id is never reused after a note is deleted.
  */
 class LongNoteRepository(private val rootDirectory: File) {
 
     companion object {
         private const val ROOT_FOLDER_NAME = "longnotes"
 
+        @Volatile
+        private var stateGeneration = 0
+
+        fun invalidateStateCaches() {
+            stateGeneration++
+        }
+
         fun from(context: Context): LongNoteRepository {
             val baseDirectory = context.getExternalFilesDir(null) ?: context.filesDir
             return LongNoteRepository(File(baseDirectory, ROOT_FOLDER_NAME))
         }
     }
+
+    private val stateCache = HashMap<Int, LongNoteLockState>()
+    private var cachedStateGeneration = -1
 
     val storageDirectory: File
         get() = rootDirectory
@@ -59,23 +70,83 @@ class LongNoteRepository(private val rootDirectory: File) {
 
     fun titleFile(id: Int): File = File(rootDirectory, "$id.title")
 
+    fun securityFile(id: Int): File = File(rootDirectory, "$id.security")
+
     @Synchronized
     fun exists(id: Int): Boolean = id > 0 && (fileFor(id).isFile || titleFile(id).isFile)
 
-    /**
-     * Creates a brand-new note and returns its number. The empty title file
-     * marks the note as using the separate-title layout.
-     */
+    @Synchronized
+    fun readState(id: Int): LongNoteLockState {
+        if (cachedStateGeneration != stateGeneration) {
+            stateCache.clear()
+            cachedStateGeneration = stateGeneration
+        }
+        stateCache[id]?.let { return it }
+        val state = runCatching {
+            val file = securityFile(id)
+            if (!file.isFile) {
+                return@runCatching if (Vault.isEncryptedFile(fileFor(id))) {
+                    LongNoteLockState.HIDDEN
+                } else {
+                    LongNoteLockState.NORMAL
+                }
+            }
+            val stored = file.readText(Charsets.UTF_8)
+            val plain = if (Vault.isEncryptedText(stored)) {
+                Vault.decryptText(stored, securityAad(id))
+                    ?: return@runCatching LongNoteLockState.LOCKED
+            } else {
+                stored
+            }
+            val parsed = LongNoteLockState.fromStored(plain)
+            if (parsed == LongNoteLockState.NORMAL && Vault.isEncryptedFile(fileFor(id))) {
+                LongNoteLockState.HIDDEN
+            } else {
+                parsed
+            }
+        }.getOrDefault(LongNoteLockState.LOCKED)
+        stateCache[id] = state
+        return state
+    }
+
+    @Synchronized
+    fun writeState(id: Int, state: LongNoteLockState): Boolean {
+        val written = runCatching {
+            if (!rootDirectory.exists() && !rootDirectory.mkdirs()) return false
+            val file = securityFile(id)
+            if (state == LongNoteLockState.NORMAL) {
+                !file.exists() || file.delete()
+            } else {
+                val stored = Vault.encryptText(state.name, securityAad(id))
+                    ?: throw IllegalStateException("vault unavailable")
+                writeTextAtomically(file, stored)
+                true
+            }
+        }.getOrDefault(false)
+        if (written) {
+            stateGeneration++
+            cachedStateGeneration = stateGeneration
+            if (state == LongNoteLockState.NORMAL) {
+                stateCache.remove(id)
+            } else {
+                stateCache[id] = state
+            }
+        }
+        return written
+    }
+
     @Synchronized
     fun createEmpty(): Int? = runCatching {
         if (!rootDirectory.exists() && !rootDirectory.mkdirs()) return null
         val id = nextId()
+        stateGeneration++
+        cachedStateGeneration = stateGeneration
+        stateCache.remove(id)
         fileFor(id).createNewFile()
         titleFile(id).writeText("", Charsets.UTF_8)
         id
     }.getOrNull()
 
-    /** Recreates the empty files of [id] if they were removed, keeping content. */
     @Synchronized
     fun ensureEmpty(id: Int): Boolean {
         if (id <= 0) return false
@@ -91,16 +162,9 @@ class LongNoteRepository(private val rootDirectory: File) {
     /** Reads [id], or null when the body file cannot be read at all. */
     @Synchronized
     fun readContent(id: Int): LongNoteContent? {
-        val raw = runCatching {
-            val file = fileFor(id)
-            if (file.isFile) file.readText(Charsets.UTF_8) else ""
-        }.getOrNull() ?: return null
-
-        val titleFile = titleFile(id)
-        val title = if (titleFile.isFile) {
-            runCatching { titleFile.readText(Charsets.UTF_8) }
-                .getOrDefault("")
-                .trim()
+        val raw = readRaw(id) ?: return null
+        val title = if (titleFile(id).isFile) {
+            readTitleFile(id) ?: return null
         } else {
             ""
         }
@@ -111,39 +175,153 @@ class LongNoteRepository(private val rootDirectory: File) {
     fun read(id: Int): String = readContent(id)?.body.orEmpty()
 
     @Synchronized
-    fun save(id: Int, title: String, body: String): Boolean {
+    fun readTitle(id: Int): String =
+        if (titleFile(id).isFile) readTitleFile(id).orEmpty() else ""
+
+    @Synchronized
+    fun save(id: Int, title: String, body: String): Boolean =
+        saveWithState(id, title, body, readState(id))
+
+    @Synchronized
+    fun saveWithState(
+        id: Int,
+        title: String,
+        body: String,
+        state: LongNoteLockState
+    ): Boolean {
         if (id <= 0) return false
         return runCatching {
             if (!rootDirectory.exists() && !rootDirectory.mkdirs()) return false
-            titleFile(id).writeText(normalizeTitle(title), Charsets.UTF_8)
-            fileFor(id).writeText(normalizeNewlines(body), Charsets.UTF_8)
+            val storedTitle = if (state == LongNoteLockState.HIDDEN) {
+                Vault.encryptText(normalizeTitle(title), titleAad(id))
+                    ?: throw IllegalStateException("vault unavailable")
+            } else {
+                normalizeTitle(title)
+            }
+            val storedBody = if (state.isProtected) {
+                Vault.encryptText(normalizeNewlines(body), bodyAad(id))
+                    ?: throw IllegalStateException("vault unavailable")
+            } else {
+                normalizeNewlines(body)
+            }
+            writeTextAtomically(titleFile(id), storedTitle)
+            writeTextAtomically(fileFor(id), storedBody)
             true
         }.getOrDefault(false)
     }
 
-    /**
-     * Removes the txt, title and images of [id]. Missing files count as
-     * success, so deleting an untouched new note is idempotent.
-     */
+    @Synchronized
+    fun setState(id: Int, state: LongNoteLockState): Boolean {
+        val old = readState(id)
+        if (old == state) return true
+        val content = readContent(id) ?: return false
+        // The category sidecar follows the same visibility as the title.
+        val category = readCategory(id)
+        if (!migrateImages(id, state.isProtected)) return false
+        if (category != null &&
+            !runCatching { writeCategoryContent(id, category, state) }.isSuccess
+        ) {
+            return false
+        }
+        if (!saveWithState(id, content.title, content.body, state)) return false
+        return writeState(id, state)
+    }
+
     @Synchronized
     fun delete(id: Int): Boolean {
         if (id <= 0) return false
         return runCatching {
+            stateGeneration++
+            cachedStateGeneration = stateGeneration
+            stateCache.remove(id)
             val bodyDeleted = !fileFor(id).exists() || fileFor(id).delete()
             val titleDeleted = !titleFile(id).exists() || titleFile(id).delete()
+            val stateDeleted = !securityFile(id).exists() || securityFile(id).delete()
+            val categoryDeleted = deleteCategory(id)
             val imagesDeleted = deleteImages(id)
-            bodyDeleted && titleDeleted && imagesDeleted
+            bodyDeleted && titleDeleted && stateDeleted && categoryDeleted && imagesDeleted
         }.getOrDefault(false)
     }
 
-    /** All notes, newest edit first. */
+    // ---------------------------------------------------------------------
+    // Category, stored next to the note as <id>.category
+    //
+    // The long-note categories are completely separate from the diary ones:
+    // they live in longnotes/categories.txt and <id>.category.
+    // ---------------------------------------------------------------------
+
+    fun categoryFile(id: Int): File = File(rootDirectory, "$id.category")
+
     @Synchronized
-    fun listEntries(): List<LongNoteEntry> {
+    fun readCategory(id: Int): NoteCategoryRef? = runCatching {
+        val file = categoryFile(id)
+        if (!file.isFile) {
+            null
+        } else {
+            val stored = file.readText(Charsets.UTF_8)
+            val plain = if (Vault.isEncryptedText(stored)) {
+                Vault.decryptText(stored, categoryAad(id))
+            } else {
+                stored
+            }
+            NoteCategoryRef.decode(plain)
+        }
+    }.getOrNull()
+
+    /** Assigns [category], or removes the category file when it is null. */
+    @Synchronized
+    fun writeCategory(id: Int, category: NoteCategoryRef?): Boolean {
+        if (id <= 0) return false
+        return runCatching {
+            val file = categoryFile(id)
+            if (category == null) {
+                !file.exists() || file.delete()
+            } else {
+                if (!rootDirectory.exists() && !rootDirectory.mkdirs()) return false
+                writeCategoryContent(id, category, readState(id))
+                true
+            }
+        }.getOrDefault(false)
+    }
+
+    @Synchronized
+    fun deleteCategory(id: Int): Boolean = runCatching {
+        val file = categoryFile(id)
+        !file.exists() || file.delete()
+    }.getOrDefault(false)
+
+    private fun writeCategoryContent(
+        id: Int,
+        category: NoteCategoryRef,
+        state: LongNoteLockState
+    ) {
+        val stored = if (state == LongNoteLockState.HIDDEN) {
+            Vault.encryptText(category.encode(), categoryAad(id))
+                ?: throw IllegalStateException("vault unavailable")
+        } else {
+            category.encode()
+        }
+        writeTextAtomically(categoryFile(id), stored)
+    }
+
+    private fun categoryAad(id: Int): String = "longnotes/$id.category"
+
+    /** All non-hidden notes, newest edit first. */
+    @Synchronized
+    fun listEntries(includeHidden: Boolean = false): List<LongNoteEntry> {
         if (!rootDirectory.isDirectory) return emptyList()
         return rootDirectory.listFiles()
             ?.asSequence()
             ?.filter { file -> file.isFile && file.extension.equals("txt", true) }
-            ?.mapNotNull(::toEntry)
+            ?.mapNotNull { file ->
+                val id = file.nameWithoutExtension.toIntOrNull() ?: return@mapNotNull null
+                val state = readState(id)
+                if (!includeHidden && state == LongNoteLockState.HIDDEN) {
+                    null
+                } else {
+                    toEntry(file, state)
+                }
+            }
             ?.sortedWith(
                 compareByDescending<LongNoteEntry> { entry -> entry.lastModified }
                     .thenByDescending { entry -> entry.id }
@@ -152,48 +330,130 @@ class LongNoteRepository(private val rootDirectory: File) {
             ?: emptyList()
     }
 
+    /** Only hidden notes, for the hidden page. */
     @Synchronized
-    fun entryFor(id: Int): LongNoteEntry? {
-        if (id <= 0) return null
-        val file = fileFor(id)
-        return if (file.isFile) toEntry(file) else null
+    fun hiddenEntries(): List<LongNoteEntry> {
+        if (!rootDirectory.isDirectory) return emptyList()
+        return rootDirectory.listFiles()
+            ?.asSequence()
+            ?.filter { file -> file.isFile && file.extension.equals("txt", true) }
+            ?.mapNotNull { file ->
+                val id = file.nameWithoutExtension.toIntOrNull() ?: return@mapNotNull null
+                if (readState(id) == LongNoteLockState.HIDDEN) {
+                    toEntry(file, LongNoteLockState.HIDDEN)
+                } else {
+                    null
+                }
+            }
+            ?.sortedWith(compareByDescending<LongNoteEntry> { entry -> entry.lastModified })
+            ?.toList()
+            ?: emptyList()
     }
 
-    private fun toEntry(file: File): LongNoteEntry? {
+    @Synchronized
+    fun entryFor(id: Int, includeHidden: Boolean = false): LongNoteEntry? {
+        if (id <= 0) return null
+        val file = fileFor(id)
+        if (!file.isFile) return null
+        val state = readState(id)
+        if (!includeHidden && state == LongNoteLockState.HIDDEN) return null
+        return toEntry(file, state)
+    }
+
+    fun hasProtectedEntries(): Boolean =
+        listEntries(includeHidden = true).any { entry -> entry.security.isProtected }
+
+    fun hasHiddenEntries(): Boolean =
+        hiddenEntries().isNotEmpty()
+
+    private fun toEntry(file: File, state: LongNoteLockState): LongNoteEntry? {
         val id = file.nameWithoutExtension.toIntOrNull()?.takeIf { value -> value > 0 }
             ?: return null
-        val content = readContent(id) ?: return null
-        if (content.title.isBlank() && content.body.isBlank()) {
-            // Empty notes must not keep a card on the list.
+        val title = readTitle(id)
+        val category = readCategory(id)
+        val content = if (state == LongNoteLockState.LOCKED) null else readContent(id)
+        if (state == LongNoteLockState.NORMAL &&
+            content != null &&
+            content.title.isBlank() &&
+            content.body.isBlank()
+        ) {
             if (file.delete()) {
                 titleFile(id).delete()
+                securityFile(id).delete()
+                deleteCategory(id)
             }
             return null
         }
-
+        if (state != LongNoteLockState.NORMAL && title.isBlank() && content == null) {
+            return LongNoteEntry(id, "", 0, file, file.lastModified(), state, category)
+        }
+        val words = if (content == null) {
+            0
+        } else {
+            WordCount.count(content.title) + WordCount.countMarkdown(content.body)
+        }
         return LongNoteEntry(
             id = id,
-            title = content.title,
-            wordCount = WordCount.count(content.title) +
-                WordCount.countMarkdown(content.body),
+            title = title,
+            wordCount = words,
             file = file,
-            lastModified = file.lastModified()
+            lastModified = file.lastModified(),
+            security = state,
+            category = category
         )
     }
 
-    /**
-     * The next number is one above the highest number already used, so numbers
-     * stay ascending and a deleted id is never handed out again.
-     */
-    private fun nextId(): Int {
-        val used = rootDirectory.listFiles()
-            ?.asSequence()
-            ?.mapNotNull { file -> file.nameWithoutExtension.toIntOrNull() }
-            ?.filter { value -> value > 0 }
-            ?.maxOrNull()
-            ?: 0
-        return used + 1
+    private fun readRaw(id: Int): String? {
+        val file = fileFor(id)
+        if (!file.isFile) return ""
+        return runCatching {
+            val stored = file.readText(Charsets.UTF_8)
+            if (Vault.isEncryptedText(stored)) {
+                Vault.decryptText(stored, bodyAad(id))
+            } else {
+                stored
+            }
+        }.getOrNull()
     }
+
+    private fun readTitleFile(id: Int): String? = runCatching {
+        val file = titleFile(id)
+        if (!file.isFile) return null
+        val stored = file.readText(Charsets.UTF_8)
+        val plain = if (Vault.isEncryptedText(stored)) {
+            Vault.decryptText(stored, titleAad(id)) ?: return null
+        } else {
+            stored
+        }
+        plain.trim()
+    }.getOrNull()
+
+    private fun writeTextAtomically(file: File, text: String) {
+        val parent = file.parentFile ?: return
+        parent.mkdirs()
+        val temp = File(parent, "${file.name}.tmp")
+        temp.writeText(text, Charsets.UTF_8)
+        if (!temp.renameTo(file)) {
+            temp.copyTo(file, overwrite = true)
+            temp.delete()
+        }
+    }
+
+    private fun writeBytesAtomically(file: File, bytes: ByteArray) {
+        val parent = file.parentFile ?: return
+        parent.mkdirs()
+        val temp = File(parent, "${file.name}.tmp")
+        temp.writeBytes(bytes)
+        if (!temp.renameTo(file)) {
+            temp.copyTo(file, overwrite = true)
+            temp.delete()
+        }
+    }
+
+    private fun bodyAad(id: Int): String = "longnotes/$id.txt"
+    private fun titleAad(id: Int): String = "longnotes/$id.title"
+    private fun securityAad(id: Int): String = "longnotes/$id.security"
+    private fun imageAad(id: Int, name: String): String = "longnotes/$name"
 
     private fun normalizeNewlines(text: String): String =
         text.replace("\r\n", "\n").replace('\r', '\n')
@@ -205,7 +465,6 @@ class LongNoteRepository(private val rootDirectory: File) {
     // Images, stored next to the txt as <id>-001.<ext>
     // ---------------------------------------------------------------------
 
-    /** Resolves an image name inside the long-note folder only. */
     fun imageFile(id: Int, name: String): File? {
         if (id <= 0) return null
         val trimmed = name.trim()
@@ -227,7 +486,14 @@ class LongNoteRepository(private val rootDirectory: File) {
             if (!rootDirectory.exists() && !rootDirectory.mkdirs()) return null
             val file = nextImageFile(id, safeExtension(extension))
             target = file
-            file.outputStream().use { output -> input.copyTo(output) }
+            if (readState(id).isProtected) {
+                val plain = input.readBytes()
+                val encrypted = Vault.encryptBytes(plain, imageAad(id, file.name))
+                    ?: throw IllegalStateException("vault unavailable")
+                writeBytesAtomically(file, encrypted)
+            } else {
+                file.outputStream().use { output -> input.copyTo(output) }
+            }
             if (file.length() <= 0L) {
                 file.delete()
                 null
@@ -238,6 +504,37 @@ class LongNoteRepository(private val rootDirectory: File) {
             target?.delete()
             null
         }
+    }
+
+    private fun migrateImages(id: Int, encrypt: Boolean): Boolean {
+        if (!rootDirectory.isDirectory) return true
+        val prefix = "$id-"
+        return rootDirectory.listFiles()
+            ?.filter { file -> file.isFile && file.name.startsWith(prefix) }
+            ?.all { file ->
+                runCatching {
+                    val bytes = file.readBytes()
+                    val encrypted = Vault.isEncryptedBytes(bytes)
+                    when {
+                        encrypt && !encrypted -> {
+                            val payload = Vault.encryptBytes(bytes, imageAad(id, file.name))
+                                ?: return@runCatching false
+                            writeBytesAtomically(file, payload)
+                            true
+                        }
+
+                        !encrypt && encrypted -> {
+                            val payload = Vault.decryptBytes(bytes, imageAad(id, file.name))
+                                ?: return@runCatching false
+                            writeBytesAtomically(file, payload)
+                            true
+                        }
+
+                        else -> true
+                    }
+                }.getOrDefault(false)
+            }
+            ?: true
     }
 
     @Synchronized
@@ -260,6 +557,16 @@ class LongNoteRepository(private val rootDirectory: File) {
             ?.filter { file -> file.isFile && file.name.startsWith(prefix) }
             ?.all { file -> file.delete() }
             ?: true
+    }
+
+    private fun nextId(): Int {
+        val used = rootDirectory.listFiles()
+            ?.asSequence()
+            ?.mapNotNull { file -> file.nameWithoutExtension.toIntOrNull() }
+            ?.filter { value -> value > 0 }
+            ?.maxOrNull()
+            ?: 0
+        return used + 1
     }
 
     private fun nextImageFile(id: Int, extension: String): File {

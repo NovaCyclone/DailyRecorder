@@ -2,7 +2,7 @@ package com.example.dailyrecorder.data
 
 import com.example.dailyrecorder.R
 
-/** The four destinations that can be placed on the home screen. */
+/** The destinations that can be placed on the home screen. */
 enum class HomeEntry(
     val id: String,
     val titleRes: Int,
@@ -32,6 +32,18 @@ enum class HomeEntry(
         titleRes = R.string.long_note_title,
         descriptionRes = R.string.entry_long_note_description,
         iconRes = R.drawable.ic_long_note
+    ),
+    IMPORTANT_EVENT(
+        id = "important_event",
+        titleRes = R.string.important_event_title,
+        descriptionRes = R.string.entry_important_event_description,
+        iconRes = R.drawable.ic_star
+    ),
+    REMEMBER(
+        id = "remember",
+        titleRes = R.string.remember_title,
+        descriptionRes = R.string.entry_remember_description,
+        iconRes = R.drawable.ic_book_open
     );
 
     companion object {

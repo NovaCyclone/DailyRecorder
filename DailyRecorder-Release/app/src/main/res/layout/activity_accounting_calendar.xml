@@ -20,7 +20,7 @@
         android:id="@+id/backgroundScrim"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="@color/background_scrim"
+        android:background="@color/diary_background_scrim"
         android:importantForAccessibility="no"
         android:visibility="gone"
         tools:visibility="visible" />
@@ -61,19 +61,22 @@
 
             <androidx.appcompat.widget.AppCompatImageButton
                 android:id="@+id/prevYearButton"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:layout_marginEnd="5dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/calendar_prev_year"
+                android:padding="8dp"
                 android:src="@drawable/ic_double_chevron_left"
                 app:tint="?attr/colorOnSurface" />
 
             <androidx.appcompat.widget.AppCompatImageButton
                 android:id="@+id/prevMonthButton"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/calendar_prev_month"
+                android:padding="8dp"
                 android:src="@drawable/ic_chevron_left"
                 app:tint="?attr/colorOnSurface" />
 
@@ -96,19 +99,22 @@
 
             <androidx.appcompat.widget.AppCompatImageButton
                 android:id="@+id/nextMonthButton"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/calendar_next_month"
+                android:padding="8dp"
                 android:src="@drawable/ic_chevron_right"
                 app:tint="?attr/colorOnSurface" />
 
             <androidx.appcompat.widget.AppCompatImageButton
                 android:id="@+id/nextYearButton"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:layout_marginStart="5dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/calendar_next_year"
+                android:padding="8dp"
                 android:src="@drawable/ic_double_chevron_right"
                 app:tint="?attr/colorOnSurface" />
         </LinearLayout>

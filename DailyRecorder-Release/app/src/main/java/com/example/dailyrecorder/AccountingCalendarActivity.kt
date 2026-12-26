@@ -161,7 +161,7 @@ class AccountingCalendarActivity : BaseActivity() {
     private fun styleMonthControls() {
         val content = AppearanceCards.contentColor(this)
         calendarNavButtons().forEach { button ->
-            button.background = AppearanceCards.roundedRippleButton(this, radiusDp = 24f)
+            button.background = AppearanceCards.roundedRippleButton(this, radiusDp = 20f)
             ImageViewCompat.setImageTintList(
                 button,
                 ColorStateList.valueOf(content)

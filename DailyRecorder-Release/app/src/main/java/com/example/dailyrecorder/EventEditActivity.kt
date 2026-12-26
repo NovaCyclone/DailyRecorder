@@ -137,6 +137,7 @@ class EventEditActivity : BaseActivity() {
     private var pendingFinishAfterPermission = false
     private var pendingFinishAfterSettings = false
     private var fullScreenPromptShown = false
+    private var overlayPromptShown = false
 
     private val previewPlayer: AlarmSoundPlayer by lazy { AlarmSoundPlayer(this) }
     private val previewHandler = Handler(Looper.getMainLooper())
@@ -213,7 +214,11 @@ class EventEditActivity : BaseActivity() {
         super.onResume()
         if (pendingFinishAfterSettings) {
             pendingFinishAfterSettings = false
-            finish()
+            if (eventType == ScheduleEventType.ALARM) {
+                showOverlayPromptIfNeeded(finishAfterReturn = true)
+            } else {
+                finish()
+            }
             return
         }
         applyAppearance()
@@ -609,10 +614,7 @@ class EventEditActivity : BaseActivity() {
     }
 
     private fun afterSave() {
-        if (eventType == ScheduleEventType.ALARM &&
-            !ReminderPermissions.canUseFullScreenIntent(this) &&
-            !fullScreenPromptShown
-        ) {
+        if (eventType == ScheduleEventType.ALARM) {
             showFullScreenPromptIfNeeded(finishAfterReturn = true)
         } else {
             finish()
@@ -621,7 +623,7 @@ class EventEditActivity : BaseActivity() {
 
     private fun showFullScreenPromptIfNeeded(finishAfterReturn: Boolean = false) {
         if (ReminderPermissions.canUseFullScreenIntent(this) || fullScreenPromptShown) {
-            if (finishAfterReturn) finish()
+            showOverlayPromptIfNeeded(finishAfterReturn)
             return
         }
         fullScreenPromptShown = true
@@ -637,6 +639,74 @@ class EventEditActivity : BaseActivity() {
                 }.getOrDefault(false)
                 if (opened) {
                     if (finishAfterReturn) pendingFinishAfterSettings = true
+                } else {
+                    showOverlayPromptIfNeeded(finishAfterReturn)
+                }
+            }
+            .setNegativeButton(R.string.alarm_permission_later) { _, _ ->
+                showOverlayPromptIfNeeded(finishAfterReturn)
+            }
+            .setOnCancelListener {
+                showOverlayPromptIfNeeded(finishAfterReturn)
+            }
+            .show()
+    }
+
+    /**
+     * Asks for "display over other apps". The alarm receiver can only open the
+     * ringing screen from the background on Android 10+ with this permission, so
+     * the alarm also shows up while the device is unlocked.
+     */
+    private fun showOverlayPromptIfNeeded(finishAfterReturn: Boolean = false) {
+        if (ReminderPermissions.canDrawOverlays(this) || overlayPromptShown) {
+            showXiaomiPromptIfNeeded(finishAfterReturn)
+            return
+        }
+        overlayPromptShown = true
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.alarm_permission_overlay_title)
+            .setMessage(R.string.alarm_permission_overlay_message)
+            .setPositiveButton(R.string.alarm_permission_open_settings) { _, _ ->
+                val target = ReminderPermissions.overlaySettingsIntent(this)
+                val opened = target != null && runCatching {
+                    startActivity(target)
+                    true
+                }.getOrDefault(false)
+                if (opened) {
+                    if (finishAfterReturn) pendingFinishAfterSettings = true
+                } else {
+                    showXiaomiPromptIfNeeded(finishAfterReturn)
+                }
+            }
+            .setNegativeButton(R.string.alarm_permission_later) { _, _ ->
+                showXiaomiPromptIfNeeded(finishAfterReturn)
+            }
+            .setOnCancelListener {
+                showXiaomiPromptIfNeeded(finishAfterReturn)
+            }
+            .show()
+    }
+
+    /**
+     * MIUI and HyperOS block a background alarm screen until "后台弹出界面" is
+     * allowed. There is no public API to read that switch, so the hint opens the
+     * MIUI permission editor once and is not repeated after the user saw it.
+     */
+    private fun showXiaomiPromptIfNeeded(finishAfterReturn: Boolean = false) {
+        if (!ReminderPermissions.needsXiaomiPopupPrompt(this)) {
+            if (finishAfterReturn) finish()
+            return
+        }
+        ReminderPermissions.markXiaomiPopupPromptShown(this)
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.alarm_permission_background_title)
+            .setMessage(R.string.alarm_permission_background_message)
+            .setPositiveButton(R.string.alarm_permission_open_settings) { _, _ ->
+                val opened = openXiaomiPermissionEditor()
+                if (opened) {
+                    if (finishAfterReturn) pendingFinishAfterSettings = true
                 } else if (finishAfterReturn) {
                     finish()
                 }
@@ -648,6 +718,22 @@ class EventEditActivity : BaseActivity() {
                 if (finishAfterReturn) finish()
             }
             .show()
+    }
+
+    /** Opens MIUI's permission editor, falling back to the app detail page. */
+    private fun openXiaomiPermissionEditor(): Boolean {
+        val editor = ReminderPermissions.xiaomiPermissionSettingsIntent(this)
+        if (editor != null && runCatching {
+                startActivity(editor)
+                true
+            }.getOrDefault(false)
+        ) {
+            return true
+        }
+        return runCatching {
+            startActivity(ReminderPermissions.appDetailsSettingsIntent(this))
+            true
+        }.getOrDefault(false)
     }
 
     // ---------------------------------------------------------------------
