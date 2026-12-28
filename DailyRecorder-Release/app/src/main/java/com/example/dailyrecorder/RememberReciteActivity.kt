@@ -19,6 +19,7 @@ import com.example.dailyrecorder.ui.BackgroundUi
 import com.example.dailyrecorder.ui.BaseActivity
 import com.example.dailyrecorder.ui.ThemePalette
 import com.example.dailyrecorder.ui.ThemeUi
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlin.math.roundToInt
 
 /**
@@ -28,12 +29,21 @@ import kotlin.math.roundToInt
  */
 class RememberReciteActivity : BaseActivity() {
 
+    /**
+     * Which rows this recite session may pick:
+     * [ALL] = every unremembered row, [STARRED] = starred and unremembered,
+     * [REMEMBERED] = remembered rows only.
+     */
+    enum class Scope { ALL, STARRED, REMEMBERED }
+
     companion object {
         private const val EXTRA_ENTRY_ID = "extra_entry_id"
+        private const val EXTRA_SCOPE = "extra_scope"
 
-        fun open(context: Context, entryId: String) {
+        fun open(context: Context, entryId: String, scope: Scope = Scope.ALL) {
             val intent = Intent(context, RememberReciteActivity::class.java).apply {
                 putExtra(EXTRA_ENTRY_ID, entryId)
+                putExtra(EXTRA_SCOPE, scope.name)
             }
             context.startActivity(intent)
         }
@@ -44,6 +54,7 @@ class RememberReciteActivity : BaseActivity() {
 
     private var entry: RememberEntry? = null
     private var datas: List<RememberData> = emptyList()
+    private var scope = Scope.ALL
     private var currentId: String? = null
     private var currentData: RememberData? = null
 
@@ -55,6 +66,9 @@ class RememberReciteActivity : BaseActivity() {
         repository = RememberRepository.from(this)
 
         val entryId = intent.getStringExtra(EXTRA_ENTRY_ID).orEmpty()
+        scope = runCatching {
+            Scope.valueOf(intent.getStringExtra(EXTRA_SCOPE) ?: Scope.ALL.name)
+        }.getOrDefault(Scope.ALL)
         entry = repository.entryById(entryId)
         if (entry == null) {
             Toast.makeText(this, R.string.remember_open_failed, Toast.LENGTH_SHORT).show()
@@ -66,6 +80,23 @@ class RememberReciteActivity : BaseActivity() {
         binding.toolbar.setNavigationIcon(R.drawable.ic_arrow_back)
         binding.toolbar.setNavigationContentDescription(R.string.action_back)
         binding.toolbar.setNavigationOnClickListener { finish() }
+        binding.toolbar.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                R.id.action_edit -> {
+                    val current = currentData ?: return@setOnMenuItemClickListener false
+                    RememberDataEditActivity.edit(this, current.id)
+                    true
+                }
+
+                R.id.action_delete -> {
+                    if (currentData == null) return@setOnMenuItemClickListener false
+                    confirmDelete()
+                    true
+                }
+
+                else -> false
+            }
+        }
         binding.nextButton.setOnClickListener { showNext() }
         binding.rememberButton.setOnClickListener { markRemembered() }
         binding.starButton.setOnClickListener { markStarred() }
@@ -76,12 +107,69 @@ class RememberReciteActivity : BaseActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (isFinishing || isDestroyed) return
+        refreshCurrentOrNext()
         applyAppearance()
         BackgroundUi.applyEditorBackground(
             this,
             binding.backgroundImage,
             binding.backgroundScrim
         )
+    }
+
+    /**
+     * Reloads the entry/content after returning from the edit screen. Keeps the
+     * currently displayed row (without counting another recitation); when that
+     * row no longer exists, picks the next eligible row instead.
+     */
+    private fun refreshCurrentOrNext() {
+        val entryId = entry?.id ?: return
+        val loadedEntry = repository.entryById(entryId)
+        if (loadedEntry == null) {
+            finish()
+            return
+        }
+        entry = loadedEntry
+        datas = repository.datasForEntry(entryId)
+        val current = currentId?.let { id -> repository.dataById(id) }
+        if (current != null) {
+            currentData = current
+            render(current)
+        } else {
+            currentId = null
+            currentData = null
+            showNext()
+        }
+    }
+
+    private fun confirmDelete() {
+        val current = currentData ?: return
+        val entry = entry ?: return
+        val values = current.values.associate { value -> value.contentId to value.value }
+        val name = entry.contents
+            .firstOrNull()
+            ?.let { content -> values[content.id] }
+            ?.takeIf { text -> text.isNotBlank() }
+            ?: getString(R.string.remember_untitled)
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.remember_delete_data_title)
+            .setMessage(getString(R.string.remember_delete_data_message_with_name, name))
+            .setPositiveButton(R.string.remember_delete_confirm) { _, _ ->
+                if (repository.deleteData(current.id)) {
+                    Toast.makeText(this, R.string.remember_deleted, Toast.LENGTH_SHORT).show()
+                    currentId = null
+                    currentData = null
+                    showNext()
+                } else {
+                    Toast.makeText(
+                        this,
+                        R.string.remember_delete_failed,
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+            .setNegativeButton(R.string.dialog_cancel, null)
+            .show()
     }
 
     private fun showEmpty() {
@@ -100,8 +188,15 @@ class RememberReciteActivity : BaseActivity() {
     private fun showNext() {
         val entryId = entry?.id ?: return
         datas = repository.datasForEntry(entryId)
-        // Remembered data is never picked for recitation again.
-        val available = datas.filter { data -> !data.remembered }
+        // Normal recite only picks unremembered rows; the starred and
+        // remembered pages narrow the pool to that page's own rows.
+        val available = datas.filter { data ->
+            when (scope) {
+                Scope.ALL -> !data.remembered
+                Scope.STARRED -> !data.remembered && data.starred
+                Scope.REMEMBERED -> data.remembered
+            }
+        }
         if (available.isEmpty()) {
             showEmpty()
             return

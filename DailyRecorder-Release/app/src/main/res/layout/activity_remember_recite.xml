@@ -43,6 +43,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="?attr/actionBarSize"
                 android:background="@android:color/transparent"
+                app:menu="@menu/menu_remember_data_detail"
                 app:popupTheme="@style/ThemeOverlay.MaterialComponents.Dark"
                 app:title="@string/remember_recite_title"
                 app:titleTextColor="?attr/colorOnPrimary" />

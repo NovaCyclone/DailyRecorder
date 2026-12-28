@@ -107,7 +107,12 @@ class RememberDetailActivity : BaseActivity() {
                 }
 
                 R.id.action_recite -> {
-                    RememberReciteActivity.open(this, id)
+                    val scope = when (page) {
+                        Page.STARRED -> RememberReciteActivity.Scope.STARRED
+                        Page.MAIN -> RememberReciteActivity.Scope.ALL
+                        Page.REMEMBERED -> RememberReciteActivity.Scope.REMEMBERED
+                    }
+                    RememberReciteActivity.open(this, id, scope)
                     true
                 }
 
