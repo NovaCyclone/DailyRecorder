@@ -3,7 +3,6 @@ package com.example.dailyrecorder
 import android.content.Intent
 import android.os.Bundle
 import android.view.Gravity
-import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -198,7 +197,6 @@ class PasswordSettingsActivity : BaseActivity() {
                 if (result.getOrDefault(false)) {
                     SecuritySession.markAppUnlocked()
                     SecuritySession.markPasswordSettingsUnlocked()
-                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                     Vault.clearImportedRecoveryFile(this)
                     DiaryRepository.invalidateStateCaches()
                     LongNoteRepository.invalidateStateCaches()

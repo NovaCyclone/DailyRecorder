@@ -5,7 +5,6 @@ import android.content.Intent
 import android.text.InputFilter
 import android.text.InputType
 import android.util.TypedValue
-import android.view.WindowManager
 import android.widget.LinearLayout
 import androidx.appcompat.app.AlertDialog
 import com.example.dailyrecorder.ForgotPasswordActivity
@@ -74,7 +73,6 @@ object PinDialog {
                                 return@result
                             }
                             SecuritySession.markAppUnlocked()
-                            activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                             dialog.dismiss()
                             onSuccess()
                         }
