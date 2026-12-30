@@ -72,6 +72,7 @@ class LongNotesActivity : BaseActivity() {
     private var swipeStartY = 0f
     private var swipeTracking = false
     private var suppressCardClick = false
+    private var categoryEntries: List<LongNoteEntry> = emptyList()
     private var normalEntries: List<LongNoteEntry> = emptyList()
     private var hiddenEntries: List<LongNoteEntry> = emptyList()
     private var normalBodyCache: Map<Int, String>? = null
@@ -245,6 +246,10 @@ class LongNotesActivity : BaseActivity() {
 
     private fun openCategory(row: CategoryRow) {
         if (suppressCardClick) return
+        if (row.trash) {
+            TrashActivity.open(this, TrashActivity.MODULE_LONG_NOTE)
+            return
+        }
         val category = row.category
         if (category == null) {
             CategoryNotesActivity.openUncategorized(this)
@@ -282,7 +287,7 @@ class LongNotesActivity : BaseActivity() {
         }
         val counts = HashMap<String, Int>()
         var uncategorized = 0
-        normalEntries.forEach { entry ->
+        categoryEntries.forEach { entry ->
             val category = categoryStore.resolve(entry.category)
             if (category == null) {
                 uncategorized++
@@ -290,22 +295,41 @@ class LongNotesActivity : BaseActivity() {
                 counts[category.id] = (counts[category.id] ?: 0) + 1
             }
         }
-        val rows = categories.map { category ->
-            CategoryRow(
-                category = category,
-                count = counts[category.id] ?: 0,
-                color = categoryColors[category.id] ?: CategoryUi.uncategorizedColor
+        val trashCount = repository.trashCount()
+        val rows = buildList {
+            add(
+                CategoryRow(
+                    category = null,
+                    count = trashCount,
+                    color = AppearanceColors.themeColor(this@LongNotesActivity),
+                    trash = true,
+                    locked = TrashActivity.requiresPin(
+                        this@LongNotesActivity,
+                        TrashActivity.MODULE_LONG_NOTE
+                    )
+                )
             )
-        } + CategoryRow(
-            category = null,
-            count = uncategorized,
-            color = CategoryUi.uncategorizedColor
-        )
+            addAll(
+                categories.map { category ->
+                    CategoryRow(
+                        category = category,
+                        count = counts[category.id] ?: 0,
+                        color = categoryColors[category.id] ?: CategoryUi.uncategorizedColor
+                    )
+                }
+            )
+            add(
+                CategoryRow(
+                    category = null,
+                    count = uncategorized,
+                    color = CategoryUi.uncategorizedColor
+                )
+            )
+        }
         categoryAdapter.submitList(rows)
 
-        val isEmpty = categories.isEmpty() && uncategorized == 0
-        binding.categoryRecyclerView.isVisible = !isEmpty
-        binding.categoryEmptyState.isVisible = isEmpty
+        binding.categoryRecyclerView.isVisible = true
+        binding.categoryEmptyState.isVisible = false
     }
 
     private fun updateChromeForPage() {
@@ -717,19 +741,31 @@ class LongNotesActivity : BaseActivity() {
     // ---------------------------------------------------------------------
 
     private fun refreshNormalList() {
-        normalEntries = repository.listEntries(includeHidden = false)
+        categoryEntries = repository.listEntries(includeHidden = false)
+        normalEntries = categoryEntries.filter { entry ->
+            categoryStore.resolve(entry.category)?.hidden != true
+        }
         normalListLoaded = true
         normalBodyCache = null
         applyFilter(Page.NORMAL)
     }
 
     private fun refreshHiddenList() {
-        hiddenEntries = if (SecuritySession.isLongNoteHiddenRevealed()) {
-            repository.hiddenEntries()
+        if (SecuritySession.isLongNoteHiddenRevealed()) {
+            val hiddenByCategory = categoryEntries.filter { entry ->
+                categoryStore.resolve(entry.category)?.hidden == true
+            }
+            hiddenEntries = (repository.hiddenEntries() + hiddenByCategory)
+                .distinctBy { entry -> entry.id }
+                .sortedWith(
+                    compareByDescending<LongNoteEntry> { entry -> entry.lastModified }
+                        .thenByDescending { entry -> entry.id }
+                )
+            hiddenListLoaded = true
         } else {
-            emptyList()
+            hiddenEntries = emptyList()
+            hiddenListLoaded = false
         }
-        hiddenListLoaded = SecuritySession.isLongNoteHiddenRevealed()
         hiddenBodyCache = null
         applyFilter(Page.HIDDEN)
     }

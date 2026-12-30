@@ -11,6 +11,7 @@ import com.example.dailyrecorder.data.DiaryRepository
 import com.example.dailyrecorder.data.ImportantEvent
 import com.example.dailyrecorder.data.ImportantEventOccurrences
 import com.example.dailyrecorder.data.ImportantEventRepository
+import com.example.dailyrecorder.data.NoteCategoryStore
 import com.example.dailyrecorder.databinding.ActivityImportantEventSearchBinding
 import com.example.dailyrecorder.ui.AppearanceCards
 import com.example.dailyrecorder.ui.BackgroundUi
@@ -41,6 +42,7 @@ class ImportantEventSearchActivity : BaseActivity() {
     private lateinit var binding: ActivityImportantEventSearchBinding
     private lateinit var diaryRepository: DiaryRepository
     private lateinit var importantEventRepository: ImportantEventRepository
+    private lateinit var categoryStore: NoteCategoryStore
 
     private var eventId: String? = null
     private var event: ImportantEvent? = null
@@ -62,6 +64,7 @@ class ImportantEventSearchActivity : BaseActivity() {
 
         diaryRepository = DiaryRepository.from(this)
         importantEventRepository = ImportantEventRepository.from(this)
+        categoryStore = NoteCategoryStore.from(this, NoteCategoryStore.DIARY_ROOT)
 
         eventId = intent.getStringExtra(EXTRA_EVENT_ID)?.takeIf { id -> id.isNotBlank() }
         val id = eventId
@@ -125,10 +128,14 @@ class ImportantEventSearchActivity : BaseActivity() {
 
     private fun refreshEntries() {
         val id = eventId ?: return
+        val hiddenCategories = categoryStore.categories()
+            .filter { category -> category.hidden }
+            .mapTo(mutableSetOf()) { category -> category.id }
         val entries = ImportantEventOccurrences.diaryEntries(
             eventId = id,
             diaryRepository = diaryRepository,
-            importantEventRepository = importantEventRepository
+            importantEventRepository = importantEventRepository,
+            hiddenCategoryIds = hiddenCategories
         )
         adapter.submitList(entries)
         val isEmpty = entries.isEmpty()

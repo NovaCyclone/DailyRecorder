@@ -13,13 +13,13 @@ import com.example.dailyrecorder.data.LongNoteRepository
 import com.example.dailyrecorder.data.NoteCategory
 import com.example.dailyrecorder.data.NoteCategoryStore
 import com.example.dailyrecorder.databinding.ActivityCategoryEntriesBinding
+import com.example.dailyrecorder.security.SecurityModule
 import com.example.dailyrecorder.security.SecurityPurpose
 import com.example.dailyrecorder.security.SecuritySession
 import com.example.dailyrecorder.security.SecurityStore
 import com.example.dailyrecorder.ui.AppearanceCards
 import com.example.dailyrecorder.ui.BackgroundUi
 import com.example.dailyrecorder.ui.BaseActivity
-import com.example.dailyrecorder.ui.CategoryDialogs
 import com.example.dailyrecorder.ui.CategoryUi
 import com.example.dailyrecorder.ui.LongNoteAdapter
 import com.example.dailyrecorder.ui.ThemeUi
@@ -59,6 +59,7 @@ class CategoryNotesActivity : BaseActivity() {
     private var categoryName: String = ""
     private var uncategorized = false
     private var category: NoteCategory? = null
+    private var lastKnownHidden = false
     private var appliedCardSignature: String? = null
     private var pendingLockedId: Int? = null
     private var categoryColors: Map<String, Int> = emptyMap()
@@ -84,10 +85,6 @@ class CategoryNotesActivity : BaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        binding = ActivityCategoryEntriesBinding.inflate(layoutInflater)
-        setContentView(binding.root)
-        applyEdgeToEdge(binding.contentRoot, binding.appBar)
-
         repository = LongNoteRepository.from(this)
         categoryStore = NoteCategoryStore.from(this, NoteCategoryStore.LONG_NOTE_ROOT)
 
@@ -100,6 +97,11 @@ class CategoryNotesActivity : BaseActivity() {
             finish()
             return
         }
+        lastKnownHidden = category?.hidden == true
+
+        binding = ActivityCategoryEntriesBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+        applyEdgeToEdge(binding.contentRoot, binding.appBar)
 
         binding.recyclerView.layoutManager = LinearLayoutManager(this)
         binding.recyclerView.adapter = adapter
@@ -132,6 +134,10 @@ class CategoryNotesActivity : BaseActivity() {
                 finish()
                 return
             }
+            if (loaded.hidden && !lastKnownHidden) {
+                SecuritySession.markCategoryUnlocked(SecurityModule.LONG_NOTE, loaded.id)
+            }
+            lastKnownHidden = loaded.hidden
             category = loaded
         }
         val cardSignature = AppearanceCards.signature(this)
@@ -143,6 +149,16 @@ class CategoryNotesActivity : BaseActivity() {
             adapter.notifyItemRangeChanged(0, adapter.itemCount)
         }
         BackgroundUi.apply(this, binding.backgroundImage, binding.backgroundScrim)
+    }
+
+    /** The category id used by the hidden-category PIN gate. */
+    fun categoryKey(): String = categoryId.orEmpty()
+
+    /** True when this category is hidden and its PIN was not entered yet. */
+    fun isCategoryHiddenAndLocked(): Boolean {
+        val current = category ?: return false
+        return current.hidden &&
+            !SecuritySession.isCategoryUnlocked(SecurityModule.LONG_NOTE, current.id)
     }
 
     private fun openEntry(entry: LongNoteEntry) {
@@ -169,6 +185,15 @@ class CategoryNotesActivity : BaseActivity() {
         LongNoteActivity.open(this, entry.id, editMode = false)
     }
 
+    override fun onDestroy() {
+        if (isFinishing) {
+            categoryId?.let { id ->
+                SecuritySession.lockCategory(SecurityModule.LONG_NOTE, id)
+            }
+        }
+        super.onDestroy()
+    }
+
     private fun matches(entry: LongNoteEntry): Boolean {
         val resolved = categoryStore.resolve(entry.category)
         return if (uncategorized) {
@@ -185,7 +210,7 @@ class CategoryNotesActivity : BaseActivity() {
         val labelsChanged = colors != categoryColors || signature != categorySignature
         categoryColors = colors
         categorySignature = signature
-        val entries = repository.listEntries(includeHidden = false)
+        val entries = repository.listEntries(includeHidden = category?.hidden == true)
             .filter { entry -> matches(entry) }
         adapter.submitList(entries)
         if (labelsChanged) {
@@ -215,16 +240,11 @@ class CategoryNotesActivity : BaseActivity() {
 
     private fun editCategory() {
         val current = category ?: return
-        CategoryDialogs.showEdit(
-            activity = this,
-            store = categoryStore,
-            category = current,
-            count = adapter.itemCount,
-            onChanged = {
-                category = categoryStore.find(current.id)
-                refreshEntries()
-            },
-            onDeleted = { finish() }
+        EditCategoryActivity.open(
+            context = this,
+            root = NoteCategoryStore.LONG_NOTE_ROOT,
+            categoryId = current.id,
+            count = adapter.itemCount
         )
     }
 

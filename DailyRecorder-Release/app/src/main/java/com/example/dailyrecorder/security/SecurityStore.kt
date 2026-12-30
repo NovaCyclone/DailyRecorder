@@ -34,6 +34,7 @@ object SecurityStore {
     private const val KEY_LOCKOUT_UNTIL = "lockout_until"
 
     private const val MODULE_PREFIX = "module_"
+    private const val TRASH_PREFIX = "trash_"
     private const val KEY_RECOVERY_QUESTIONS = "recovery_questions"
     private const val PIN_LENGTH = 4
     private const val ITERATIONS = 210_000
@@ -46,7 +47,8 @@ object SecurityStore {
         val algorithm: String,
         val iterations: Int,
         val appLock: Boolean,
-        val modules: Map<String, Boolean>
+        val modules: Map<String, Boolean>,
+        val trash: Map<String, Boolean> = emptyMap()
     )
 
     private val random = SecureRandom()
@@ -82,6 +84,9 @@ object SecurityStore {
             appLock = prefs.getBoolean(KEY_APP_LOCK, true),
             modules = SecurityModule.values().associate { module ->
                 module.key to prefs.getBoolean(MODULE_PREFIX + module.key, false)
+            },
+            trash = SecurityModule.values().associate { module ->
+                module.key to prefs.getBoolean(TRASH_PREFIX + module.key, false)
             }
         )
     }
@@ -105,6 +110,10 @@ object SecurityStore {
                     putBoolean(
                         MODULE_PREFIX + module.key,
                         config.modules[module.key] ?: false
+                    )
+                    putBoolean(
+                        TRASH_PREFIX + module.key,
+                        config.trash[module.key] ?: false
                     )
                 }
                 putInt(KEY_FAILED_ATTEMPTS, 0)
@@ -306,6 +315,20 @@ object SecurityStore {
     fun anyModuleLocked(context: Context): Boolean =
         SecurityModule.values().any { module -> isModuleLocked(context, module) }
 
+    // ---------------------------------------------------------------------
+    // Optional encryption of the diary/long-note "最近删除" category
+    // ---------------------------------------------------------------------
+
+    fun isTrashEncrypted(context: Context, module: SecurityModule): Boolean =
+        preferences(context).getBoolean(TRASH_PREFIX + module.key, false)
+
+    fun setTrashEncrypted(context: Context, module: SecurityModule, encrypted: Boolean) {
+        preferences(context).edit { putBoolean(TRASH_PREFIX + module.key, encrypted) }
+    }
+
+    fun anyTrashEncrypted(context: Context): Boolean =
+        SecurityModule.values().any { module -> isTrashEncrypted(context, module) }
+
     fun clearPin(context: Context) {
         val prefs = preferences(context)
         prefs.edit {
@@ -319,6 +342,7 @@ object SecurityStore {
             remove(KEY_RECOVERY_QUESTIONS)
             SecurityModule.values().forEach { module ->
                 remove(MODULE_PREFIX + module.key)
+                remove(TRASH_PREFIX + module.key)
             }
         }
     }

@@ -195,7 +195,7 @@ class CalendarActivity : BaseActivity() {
         binding.eventCalendarHint.isVisible = filterMode
         updateCalendarHint()
 
-        diaryDates = repository.listDates()
+        diaryDates = visibleDiaryDates()
         renderMonth()
         refreshSelectedDiaryCard()
     }
@@ -239,27 +239,38 @@ class CalendarActivity : BaseActivity() {
         }
         applyAppearance()
         BackgroundUi.apply(this, binding.backgroundImage, binding.backgroundScrim)
-        diaryDates = repository.listDates()
+        diaryDates = visibleDiaryDates()
         renderMonth()
         refreshSelectedDiaryCard()
     }
+
+    /** Main calendar dates, excluding entries of a hidden category. */
+    private fun visibleDiaryDates(): Set<String> =
+        repository.listDates().filterTo(mutableSetOf()) { date ->
+            categoryStore.resolve(repository.readCategory(date))?.hidden != true
+        }
 
     private fun refreshEventDates() {
         val id = eventId ?: run {
             eventDates = emptySet()
             return
         }
+        val hiddenCategories = categoryStore.categories()
+            .filter { category -> category.hidden }
+            .mapTo(mutableSetOf()) { category -> category.id }
         eventDates = ImportantEventOccurrences.diaryDates(
             eventId = id,
             diaryRepository = repository,
-            importantEventRepository = importantEventRepository
+            importantEventRepository = importantEventRepository,
+            hiddenCategoryIds = hiddenCategories
         )
     }
 
     private fun refreshCategoryDates() {
         if (!categoryMode) return
         val id = categoryId
-        categoryDates = repository.datesInCategory { reference ->
+        val hiddenCategory = id?.let { categoryIdValue -> categoryStore.find(categoryIdValue)?.hidden }
+        categoryDates = repository.datesInCategory(includeHidden = hiddenCategory == true) { reference ->
             val resolved = categoryStore.resolve(reference)
             if (categoryUncategorized) {
                 resolved == null

@@ -36,6 +36,15 @@ data class DiaryContent(
     val body: String
 )
 
+/** One diary waiting in "最近删除". */
+data class TrashDiaryEntry(
+    val id: String,
+    val date: String,
+    val title: String,
+    val deletedAt: Long,
+    val protected: Boolean
+)
+
 /**
  * Stores diaries as UTF-8 text files:
  *
@@ -78,6 +87,10 @@ class DiaryRepository(private val rootDirectory: File) {
 
     val storageDirectory: File
         get() = rootDirectory
+
+    private val trashStore: TrashStore by lazy {
+        TrashStore(rootDirectory, ROOT_FOLDER_NAME)
+    }
 
     fun monthDirectory(date: String): File = File(rootDirectory, DiaryDates.monthOf(date))
 
@@ -408,6 +421,119 @@ class DiaryRepository(private val rootDirectory: File) {
         deleted
     }.getOrDefault(false)
 
+    // ---------------------------------------------------------------------
+    // Recently deleted
+    //
+    // A delete moves the entry's files below .recently_deleted while keeping
+    // their original relative layout. Nothing is removed from the active
+    // month folder until the copy succeeded, and an encrypted trash adds a
+    // layer that is removed again before the files go back.
+    // ---------------------------------------------------------------------
+
+    @Synchronized
+    fun moveToTrash(date: String, encryptTrash: Boolean): Boolean {
+        if (!DiaryDates.isValid(date) || !exists(date)) return false
+        val state = readState(date)
+        val month = monthDirectory(date)
+        val files = month.listFiles()
+            ?.filter { file -> file.isFile && belongsToDiaryFile(file.name, date) }
+            .orEmpty()
+        if (files.isEmpty()) return false
+        val item = trashStore.createItem(date, state.isProtected) ?: return false
+        val entries = files.map { file -> file to "${month.name}/${file.name}" }
+        val copied = trashStore.copyFiles(item, entries, encryptTrash)
+        if (copied == null) {
+            item.directory.deleteRecursively()
+            return false
+        }
+        if (!files.all { file -> file.delete() }) {
+            // Put everything back if a file could not be removed from the
+            // active folder; the user must not end up with half an entry.
+            trashStore.restore(item.id, rootDirectory)
+            return false
+        }
+        stateGeneration++
+        cachedStateGeneration = stateGeneration
+        stateCache.remove(date)
+        if (month.isDirectory && month.listFiles()?.isEmpty() == true) {
+            month.delete()
+        }
+        return true
+    }
+
+    /** Recently deleted diaries, newest deletion first. */
+    fun recentlyDeleted(): List<TrashDiaryEntry> {
+        val now = System.currentTimeMillis()
+        return trashStore.items(now).mapNotNull { item -> toTrashEntry(item) }
+    }
+
+    fun trashCount(): Int = trashStore.items().size
+
+    fun hasProtectedTrash(): Boolean = trashStore.items().any { item ->
+        item.protected || item.encryptedFiles.isNotEmpty()
+    }
+
+    /** Encrypts or decrypts the plaintext part of the recently deleted items. */
+    fun migrateTrashEncryption(enabled: Boolean): Boolean = trashStore.setEncrypted(enabled)
+
+    /** Permanently removes recently deleted items past the retention period. */
+    fun purgeTrash(): Boolean = trashStore.purgeExpired()
+
+    @Synchronized
+    fun restoreFromTrash(id: String): Boolean {
+        val item = trashStore.find(id) ?: return false
+        val date = item.key
+        if (!DiaryDates.isValid(date) || exists(date)) return false
+        val restored = trashStore.restore(id, rootDirectory)
+        if (restored) {
+            stateGeneration++
+            cachedStateGeneration = stateGeneration
+            stateCache.remove(date)
+        }
+        return restored
+    }
+
+    private fun belongsToDiaryFile(name: String, date: String): Boolean {
+        // The daily fortune deliberately survives deletion, just like the old
+        // hard-delete did, so a day can only be drawn once.
+        if (name.endsWith(".fortune")) return false
+        return name == date ||
+            name.startsWith("$date.") ||
+            name.startsWith("$date-")
+    }
+
+    private fun toTrashEntry(item: TrashItem): TrashDiaryEntry? {
+        val date = item.key
+        if (!DiaryDates.isValid(date)) return null
+        val month = DiaryDates.monthOf(date)
+        val storedTitle = trashStore.readText(item, "$month/$date.title")
+        val title = if (storedTitle != null) {
+            storedTitle.trim()
+        } else {
+            titleFromLegacyBody(trashStore.readText(item, "$month/$date.txt"))
+        }
+        return TrashDiaryEntry(
+            id = item.id,
+            date = date,
+            title = title,
+            deletedAt = item.deletedAt,
+            protected = item.protected
+        )
+    }
+
+    private fun titleFromLegacyBody(raw: String?): String {
+        val normalized = normalizeNewlines(raw.orEmpty())
+        if (normalized.isEmpty()) return ""
+        val firstNewline = normalized.indexOf('\n')
+        val firstLine = if (firstNewline >= 0) {
+            normalized.substring(0, firstNewline)
+        } else {
+            normalized
+        }
+        if (firstLine.isBlank() || MarkdownParser.isImageLine(firstLine)) return ""
+        return MarkdownParser.plainTextLine(firstLine).trim()
+    }
+
     private fun readRaw(date: String): String? {
         val file = fileFor(date)
         if (!file.isFile) {
@@ -533,7 +659,10 @@ class DiaryRepository(private val rootDirectory: File) {
      * category page list and its calendar.  Hidden diaries are omitted, just
      * like everywhere else outside the hidden page.
      */
-    fun datesInCategory(predicate: (NoteCategoryRef?) -> Boolean): Set<String> {
+    fun datesInCategory(
+        includeHidden: Boolean = false,
+        predicate: (NoteCategoryRef?) -> Boolean
+    ): Set<String> {
         if (!rootDirectory.isDirectory) return emptySet()
         val result = mutableSetOf<String>()
         rootDirectory.listFiles()?.forEach { directory ->
@@ -544,7 +673,7 @@ class DiaryRepository(private val rootDirectory: File) {
                 }
                 val date = file.nameWithoutExtension
                 if (!DiaryDates.isValid(date)) return@forEach
-                if (readState(date) == DiaryLockState.HIDDEN) return@forEach
+                if (!includeHidden && readState(date) == DiaryLockState.HIDDEN) return@forEach
                 if (predicate(readCategory(date))) result += date
             }
         }

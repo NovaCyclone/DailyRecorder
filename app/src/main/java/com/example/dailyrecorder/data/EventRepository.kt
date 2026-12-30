@@ -5,6 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.Locale
+import java.util.UUID
 
 /**
  * Stores schedule events as a small JSON array:
@@ -110,6 +111,149 @@ class EventRepository(private val rootDirectory: File) {
         }
     }
 
+    /**
+     * Merges another schedule folder (events and custom ringtones) into this
+     * one. The local events are never overwritten: identical events are
+     * skipped, an id collision with different content gets a fresh id, and an
+     * incoming alarm that collides with a local alarm at the same date/time is
+     * dropped because two different alarms must not ring at that time.
+     */
+    @Synchronized
+    fun mergeFromFolder(folder: File): Boolean {
+        if (!folder.isDirectory) return true
+        val sourceFile = File(folder, FILE_NAME)
+        if (!sourceFile.isFile) return true
+        val incoming = readEvents(sourceFile)
+        if (incoming.isEmpty()) return true
+
+        val current = readAll()
+        val merged = current.toMutableList()
+        val appAlarmSlots = current
+            .filter { event -> event.type == ScheduleEventType.ALARM }
+            .mapTo(mutableSetOf()) { event -> event.date to event.startMinute }
+        val ringtoneNames = mutableMapOf<String, String>()
+
+        for (source in incoming) {
+            val duplicate = merged.firstOrNull { existing ->
+                sameEventContent(existing, source) &&
+                    !ringtoneDiffers(folder, source, existing)
+            }
+            if (duplicate != null) {
+                copyMissingRingtone(folder, source)
+                continue
+            }
+            if (source.type == ScheduleEventType.ALARM &&
+                (source.date to source.startMinute) in appAlarmSlots
+            ) {
+                continue
+            }
+            var imported = source
+            if (merged.any { existing -> existing.id == imported.id }) {
+                imported = imported.copy(id = newEventId(merged))
+            }
+            imported = importRingtone(folder, imported, ringtoneNames)
+            merged += imported
+        }
+
+        if (merged.size == current.size) return true
+        return writeAll(merged)
+    }
+
+    private fun sameEventContent(a: ScheduleEvent, b: ScheduleEvent): Boolean =
+        a.name == b.name &&
+            a.date == b.date &&
+            a.startMinute == b.startMinute &&
+            a.endMinute == b.endMinute &&
+            a.note == b.note &&
+            a.type == b.type &&
+            a.color == b.color &&
+            a.ringtone == b.ringtone &&
+            a.ringtoneName == b.ringtoneName
+
+    private fun ringtoneDiffers(
+        sourceFolder: File,
+        source: ScheduleEvent,
+        target: ScheduleEvent
+    ): Boolean {
+        val sourceName = ScheduleRingtone.customFileName(source.ringtone) ?: return false
+        val targetName = ScheduleRingtone.customFileName(target.ringtone) ?: return true
+        if (sourceName != targetName) return true
+        val sourceFile = File(File(sourceFolder, "ringtones"), sourceName)
+        if (!sourceFile.isFile) return false
+        val targetFile = File(File(rootDirectory, "ringtones"), targetName)
+        if (!targetFile.isFile) return false
+        return !runCatching {
+            targetFile.readBytes().contentEquals(sourceFile.readBytes())
+        }.getOrDefault(true)
+    }
+
+    private fun copyMissingRingtone(sourceFolder: File, event: ScheduleEvent) {
+        val name = ScheduleRingtone.customFileName(event.ringtone) ?: return
+        if (!isSafeFileName(name)) return
+        val source = File(File(sourceFolder, "ringtones"), name)
+        val target = File(File(rootDirectory, "ringtones"), name)
+        if (!source.isFile || target.exists()) return
+        val parent = target.parentFile
+        if (parent != null && !parent.exists() && !parent.mkdirs()) return
+        runCatching { source.copyTo(target, overwrite = false) }
+    }
+
+    private fun newEventId(existing: List<ScheduleEvent>): String {
+        while (true) {
+            val candidate = UUID.randomUUID().toString()
+            if (existing.none { event -> event.id == candidate }) return candidate
+        }
+    }
+
+    private fun importRingtone(
+        sourceFolder: File,
+        event: ScheduleEvent,
+        importedNames: MutableMap<String, String>
+    ): ScheduleEvent {
+        val sourceName = ScheduleRingtone.customFileName(event.ringtone) ?: return event
+        val targetName = importedNames.getOrPut(sourceName) {
+            copyRingtone(sourceFolder, sourceName)
+        }
+        return if (targetName == sourceName) {
+            event
+        } else {
+            event.copy(ringtone = ScheduleRingtone.custom(targetName))
+        }
+    }
+
+    private fun copyRingtone(sourceFolder: File, sourceName: String): String {
+        if (!isSafeFileName(sourceName)) return sourceName
+        val source = File(File(sourceFolder, "ringtones"), sourceName)
+        if (!source.isFile) return sourceName
+        val targetDir = File(rootDirectory, "ringtones")
+        var targetName = sourceName
+        var target = File(targetDir, targetName)
+        if (target.isFile) {
+            val same = runCatching {
+                target.readBytes().contentEquals(source.readBytes())
+            }.getOrDefault(false)
+            if (same) return sourceName
+            val extension = sourceName.substringAfterLast('.', "")
+            do {
+                targetName = "ringtone-import-${UUID.randomUUID()}" +
+                    if (extension.isEmpty()) "" else ".$extension"
+                target = File(targetDir, targetName)
+            } while (target.exists())
+        }
+        if (!targetDir.exists() && !targetDir.mkdirs()) return sourceName
+        val copied = runCatching {
+            source.copyTo(target, overwrite = false)
+            true
+        }.getOrDefault(false)
+        return if (copied) targetName else sourceName
+    }
+
+    private fun isSafeFileName(name: String): Boolean =
+        name.isNotBlank() &&
+            name == File(name).name &&
+            !name.contains('\\') &&
+            !name.startsWith(".")
+
     private fun isValid(event: ScheduleEvent): Boolean {
         if (event.id.isBlank() || event.name.isBlank() || !DiaryDates.isValid(event.date)) {
             return false
@@ -130,8 +274,9 @@ class EventRepository(private val rootDirectory: File) {
         }
     }
 
-    private fun readAll(): List<ScheduleEvent> {
-        val file = eventsFile()
+    private fun readAll(): List<ScheduleEvent> = readEvents(eventsFile())
+
+    private fun readEvents(file: File): List<ScheduleEvent> {
         if (!file.isFile) return emptyList()
         val text = runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
             ?: return emptyList()

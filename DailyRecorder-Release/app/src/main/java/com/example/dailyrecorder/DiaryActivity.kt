@@ -1298,13 +1298,25 @@ class DiaryActivity : BaseActivity() {
     }
 
     private fun deleteDiary() {
-        val instances = currentTags
-            .filterIsInstance<DiaryTag.ImportantEvent>()
-            .map { tag -> tag.instanceId }
-        if (repository.delete(date)) {
-            // The cards are gone with the diary, so their filled occurrences are
-            // no longer referenced.
-            instances.forEach { id -> importantEventRepository.deleteInstance(id) }
+        if (mode == Mode.EDIT) {
+            captureEditor()
+        }
+        // A diary emptied in the editor is auto-removed, not kept in the
+        // recently-deleted folder (this matches saveContent).
+        if (currentTitle.isBlank() && currentContent.isBlank() && currentTags.isEmpty()) {
+            repository.delete(date)
+            mode = Mode.VIEW
+            finish()
+            return
+        }
+        if (!saveContent()) {
+            Toast.makeText(this, R.string.save_failed, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val encryptTrash = SecurityStore.isTrashEncrypted(this, SecurityModule.DIARY)
+        if (repository.moveToTrash(date, encryptTrash)) {
+            // The entry stays restorable for the retention period; its
+            // important-event links are kept alive with it.
             // Prevent onPause from saving the editor back after the files are gone.
             mode = Mode.VIEW
             finish()

@@ -9,6 +9,7 @@ import android.widget.Toast
 import androidx.core.view.isVisible
 import com.example.dailyrecorder.data.DiaryRepository
 import com.example.dailyrecorder.data.LongNoteRepository
+import com.example.dailyrecorder.data.NoteCategoryStore
 import com.example.dailyrecorder.databinding.ActivityPasswordSettingsBinding
 import com.example.dailyrecorder.security.SecurityModule
 import com.example.dailyrecorder.security.SecuritySession
@@ -34,9 +35,12 @@ class PasswordSettingsActivity : BaseActivity() {
 
     private lateinit var binding: ActivityPasswordSettingsBinding
     private lateinit var repository: DiaryRepository
+    private lateinit var longNoteRepository: LongNoteRepository
     private val moduleSwitches = linkedMapOf<SecurityModule, SwitchMaterial>()
+    private val trashSwitches = linkedMapOf<SecurityModule, SwitchMaterial>()
     private var updatingUi = false
     private var restoreRunning = false
+    private var trashChangeRunning = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -44,12 +48,14 @@ class PasswordSettingsActivity : BaseActivity() {
         setContentView(binding.root)
         applyEdgeToEdge(binding.contentRoot, binding.appBar)
         repository = DiaryRepository.from(this)
+        longNoteRepository = LongNoteRepository.from(this)
 
         binding.toolbar.setNavigationIcon(R.drawable.ic_arrow_back)
         binding.toolbar.setNavigationContentDescription(R.string.action_back)
         binding.toolbar.setNavigationOnClickListener { finish() }
 
         setupModuleRows()
+        setupTrashRows()
         binding.pinActionButton.setOnClickListener { setOrChangePin() }
         binding.removePinButton.setOnClickListener { removePin() }
         binding.restoreBackupPinButton.setOnClickListener { restoreFromBackup() }
@@ -142,6 +148,92 @@ class PasswordSettingsActivity : BaseActivity() {
         }
     }
 
+    private fun setupTrashRows() {
+        val rows = listOf(
+            Triple(
+                SecurityModule.DIARY,
+                R.string.security_trash_diary_title,
+                R.string.security_trash_diary_hint
+            ),
+            Triple(
+                SecurityModule.LONG_NOTE,
+                R.string.security_trash_long_note_title,
+                R.string.security_trash_long_note_hint
+            )
+        )
+        rows.forEach { (module, titleRes, hintRes) ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(10), 0, dp(10))
+            }
+            val texts = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    1f
+                )
+            }
+            val title = TextView(this).apply {
+                setText(titleRes)
+                setTextColor(AppearanceCards.contentColor(this@PasswordSettingsActivity))
+                textSize = 15f
+            }
+            val hint = TextView(this).apply {
+                setText(hintRes)
+                setTextColor(AppearanceCards.mutedContentColor(this@PasswordSettingsActivity))
+                textSize = 12f
+                setPadding(0, dp(3), 0, 0)
+            }
+            texts.addView(title)
+            texts.addView(hint)
+            val switch = SwitchMaterial(this).apply {
+                isChecked = SecurityStore.isTrashEncrypted(this@PasswordSettingsActivity, module)
+                contentDescription = getString(titleRes)
+            }
+            switch.setOnCheckedChangeListener { _, checked ->
+                if (updatingUi) return@setOnCheckedChangeListener
+                if (!SecurityStore.hasPin(this)) {
+                    switch.isChecked = false
+                    requestSetPin()
+                    return@setOnCheckedChangeListener
+                }
+                changeTrashEncryption(module, checked)
+            }
+            row.addView(texts)
+            row.addView(switch)
+            binding.trashContainer.addView(row)
+            trashSwitches[module] = switch
+        }
+    }
+
+    private fun changeTrashEncryption(module: SecurityModule, encrypted: Boolean) {
+        trashChangeRunning = true
+        updateUi()
+        val context = applicationContext
+        SecurityWork.run(task = {
+            if (module == SecurityModule.DIARY) {
+                repository.migrateTrashEncryption(encrypted)
+            } else {
+                longNoteRepository.migrateTrashEncryption(encrypted)
+            }
+        }) result@{ result ->
+            trashChangeRunning = false
+            if (isFinishing || isDestroyed) return@result
+            if (result.getOrDefault(false)) {
+                SecurityStore.setTrashEncrypted(context, module, encrypted)
+                toast(
+                    if (encrypted) R.string.security_trash_enabled
+                    else R.string.security_trash_disabled
+                )
+            } else {
+                toast(R.string.security_trash_change_failed)
+            }
+            updateUi()
+        }
+    }
+
     private fun setOrChangePin() {
         // The page gate already verified the current PIN when one exists.
         PinDialog.requestNew(this) {
@@ -210,7 +302,13 @@ class PasswordSettingsActivity : BaseActivity() {
     }
 
     private fun removePin() {
-        if (repository.hasProtectedEntries() || SecurityStore.anyModuleLocked(this)) {
+        if (repository.hasProtectedEntries() ||
+            SecurityStore.anyModuleLocked(this) ||
+            SecurityStore.anyTrashEncrypted(this) ||
+            repository.hasProtectedTrash() ||
+            longNoteRepository.hasProtectedTrash() ||
+            hasHiddenCategory()
+        ) {
             MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.security_pin_remove_title)
                 .setMessage(R.string.security_pin_remove_blocked)
@@ -226,6 +324,11 @@ class PasswordSettingsActivity : BaseActivity() {
         updateUi()
         toast(R.string.security_pin_removed)
     }
+
+    private fun hasHiddenCategory(): Boolean =
+        listOf(NoteCategoryStore.DIARY_ROOT, NoteCategoryStore.LONG_NOTE_ROOT).any { root ->
+            NoteCategoryStore.from(this, root).categories().any { category -> category.hidden }
+        }
 
     private fun updateUi() {
         val hasPin = SecurityStore.hasPin(this)
@@ -256,6 +359,10 @@ class PasswordSettingsActivity : BaseActivity() {
             switch.isEnabled = hasPin
             switch.isChecked = hasPin && SecurityStore.isModuleLocked(this, module)
         }
+        trashSwitches.forEach { (module, switch) ->
+            switch.isEnabled = hasPin && !trashChangeRunning
+            switch.isChecked = hasPin && SecurityStore.isTrashEncrypted(this, module)
+        }
         updatingUi = false
     }
 
@@ -266,19 +373,26 @@ class PasswordSettingsActivity : BaseActivity() {
         val content = AppearanceCards.contentColor(this)
         val secondary = AppearanceCards.mutedContentColor(this)
 
-        listOf(binding.pinCard, binding.appLockCard, binding.modulesCard).forEach { card ->
+        listOf(
+            binding.pinCard,
+            binding.appLockCard,
+            binding.modulesCard,
+            binding.trashCard
+        ).forEach { card ->
             card.setCardBackgroundColor(cardColor)
             card.setStrokeColor(stroke)
         }
         listOf(
             binding.pinTitle,
             binding.appLockTitle,
-            binding.modulesTitle
+            binding.modulesTitle,
+            binding.trashTitle
         ).forEach { text -> text.setTextColor(content) }
         listOf(
             binding.securityPinStatus,
             binding.appLockHint,
             binding.modulesHint,
+            binding.trashHint,
             binding.recoveryQuestionsStatus
         ).forEach { text -> text.setTextColor(secondary) }
         binding.recoveryQuestionsButton.setTextColor(

@@ -56,6 +56,28 @@
             android:theme="@style/Theme.DailyRecorder" />
 
         <activity
+            android:name=".TrashActivity"
+            android:exported="false"
+            android:label="@string/recently_deleted"
+            android:parentActivityName=".MainActivity"
+            android:theme="@style/Theme.DailyRecorder" />
+
+        <activity
+            android:name=".EditTrashActivity"
+            android:exported="false"
+            android:label="@string/trash_edit_title"
+            android:parentActivityName=".TrashActivity"
+            android:theme="@style/Theme.DailyRecorder" />
+
+        <activity
+            android:name=".EditCategoryActivity"
+            android:exported="false"
+            android:label="@string/note_category_edit_title"
+            android:parentActivityName=".MainActivity"
+            android:theme="@style/Theme.DailyRecorder"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
             android:name=".CategoryNotesActivity"
             android:exported="false"
             android:label="@string/long_note_title"

@@ -98,6 +98,39 @@ object BackupManager {
         return "daily-recorder-backup-$stamp.zip"
     }
 
+    /**
+     * True when the archive contains files under either module's
+     * ".recently_deleted" folder. Used to warn before a coexist import,
+     * which deliberately does not import recently-deleted items.
+     */
+    fun containsRecentlyDeleted(input: InputStream): Boolean = runCatching {
+        var found = false
+        ZipInputStream(input.buffered()).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                val path = entry.name
+                    .replace('\\', '/')
+                    .removePrefix("./")
+                    .trimStart('/')
+                if (isRecentlyDeletedPath(path)) {
+                    found = true
+                    zip.closeEntry()
+                    break
+                }
+                zip.closeEntry()
+            }
+        }
+        found
+    }.getOrDefault(false)
+
+    private fun isRecentlyDeletedPath(path: String): Boolean {
+        val parts = path.split('/')
+        return parts.size >= 3 &&
+            (parts[0] == NoteCategoryStore.DIARY_ROOT ||
+                parts[0] == NoteCategoryStore.LONG_NOTE_ROOT) &&
+            parts[1] == TrashStore.FOLDER_NAME
+    }
+
     // ---------------------------------------------------------------------
     // Export
     // ---------------------------------------------------------------------
@@ -145,6 +178,9 @@ object BackupManager {
             metadata.put("modules", JSONObject().apply {
                 pinConfig.modules.forEach { (key, locked) -> put(key, locked) }
             })
+            metadata.put("trash", JSONObject().apply {
+                pinConfig.trash.forEach { (key, encrypted) -> put(key, encrypted) }
+            })
             metadata.put("pin", JSONObject().apply {
                 put("salt", pinConfig.salt)
                 put("hash", pinConfig.hash)
@@ -181,13 +217,18 @@ object BackupManager {
             root.optJSONObject("modules")?.let { objectValue ->
                 objectValue.keys().forEach { key -> modules[key] = objectValue.optBoolean(key) }
             }
+            val trash = mutableMapOf<String, Boolean>()
+            root.optJSONObject("trash")?.let { objectValue ->
+                objectValue.keys().forEach { key -> trash[key] = objectValue.optBoolean(key) }
+            }
             val config = SecurityStore.PinConfig(
                 salt = pin.optString("salt"),
                 hash = pin.optString("hash"),
                 algorithm = pin.optString("algorithm", SecurityStore.defaultAlgorithm()),
                 iterations = pin.optInt("iterations", 210_000),
                 appLock = root.optBoolean("appLock", true),
-                modules = modules
+                modules = modules,
+                trash = trash
             )
             if (config.salt.isBlank() || config.hash.isBlank()) return null
             val backupDek = root.optJSONObject("dek")?.let { dek ->
@@ -218,18 +259,25 @@ object BackupManager {
             val files = root.walkTopDown().filter { it.isFile }.toList()
             for (file in files) {
                 val relative = file.relativeTo(staging).invariantSeparatorsPath
+                // A file in "最近删除" still uses the AAD of its original
+                // location, so it keeps working when restored later.
+                val aad = TrashStore.originalAadPath(relative)
                 val bytes = runCatching { file.readBytes() }.getOrNull() ?: return false
-                if (Vault.isEncryptedBytes(bytes)) {
-                    val plain = Vault.decryptBytesWithDek(bytes, relative, oldDek) ?: return false
-                    val migrated = Vault.encryptBytesWithDek(plain, relative, newDek) ?: return false
-                    if (!writeBytesAtomically(file, migrated)) return false
-                    continue
-                }
+                // Text and binary payloads both start with "DRV1"; the text
+                // form has the extra colon and must be recognized first.
                 val text = runCatching { String(bytes, Charsets.UTF_8) }.getOrNull()
                 if (text != null && Vault.isEncryptedText(text)) {
-                    val plain = Vault.decryptTextWithDek(text, relative, oldDek) ?: return false
-                    val migrated = Vault.encryptTextWithDek(plain, relative, newDek) ?: return false
-                    if (!writeTextAtomically(file, migrated)) return false
+                    val plain = Vault.decryptTextWithDek(text, aad, oldDek)
+                    if (plain != null) {
+                        val migrated = Vault.encryptTextWithDek(plain, aad, newDek) ?: return false
+                        if (!writeTextAtomically(file, migrated)) return false
+                        continue
+                    }
+                }
+                if (Vault.isEncryptedBytes(bytes)) {
+                    val plain = Vault.decryptBytesWithDek(bytes, aad, oldDek) ?: return false
+                    val migrated = Vault.encryptBytesWithDek(plain, aad, newDek) ?: return false
+                    if (!writeBytesAtomically(file, migrated)) return false
                 }
             }
         }
@@ -457,13 +505,46 @@ object BackupManager {
      *   are merged with the imported ones.
      */
     private fun importMerge(context: Context, base: File, staging: File): ImportResult {
-        listOf("longnotes", "accounting", "schedule", "checkins", REMEMBER_ROOT)
-            .forEach { rootName ->
-            val stagedRoot = File(staging, rootName)
-            if (!stagedRoot.isDirectory) return@forEach
-            if (!replaceFolder(stagedRoot, File(base, rootName))) {
-                return ImportResult.FAILED
-            }
+        // Active long notes are still replaced by the backup's active notes.
+        // The app's own recently-deleted folder is kept, and the backup's is
+        // not imported.
+        val stagedLongNotes = File(staging, NoteCategoryStore.LONG_NOTE_ROOT)
+        if (stagedLongNotes.isDirectory &&
+            !replaceFolderKeepingTrash(
+                stagedLongNotes,
+                File(base, NoteCategoryStore.LONG_NOTE_ROOT)
+            )
+        ) {
+            return ImportResult.FAILED
+        }
+
+        // These stores merge entries instead of replacing the app's data.
+        val stagedAccounting = File(staging, "accounting")
+        if (stagedAccounting.isDirectory &&
+            !AccountingRepository(File(base, "accounting")).mergeFromFolder(stagedAccounting)
+        ) {
+            return ImportResult.FAILED
+        }
+
+        val stagedSchedule = File(staging, "schedule")
+        if (stagedSchedule.isDirectory &&
+            !EventRepository(File(base, "schedule")).mergeFromFolder(stagedSchedule)
+        ) {
+            return ImportResult.FAILED
+        }
+
+        val stagedCheckins = File(staging, "checkins")
+        if (stagedCheckins.isDirectory &&
+            !replaceFolder(stagedCheckins, File(base, "checkins"))
+        ) {
+            return ImportResult.FAILED
+        }
+
+        val stagedRemember = File(staging, REMEMBER_ROOT)
+        if (stagedRemember.isDirectory &&
+            !RememberRepository.from(context).mergeFromFolder(stagedRemember)
+        ) {
+            return ImportResult.FAILED
         }
 
         // Never replace the live important-event store in coexist mode: an
@@ -489,6 +570,10 @@ object BackupManager {
             if (!diaryCategories.mergeFrom(stagedDiaries)) {
                 return ImportResult.FAILED
             }
+            // Coexist import never brings the backup's recently-deleted
+            // items; the app's own folder is left untouched by mergeDiaries.
+            val stagedTrash = File(stagedDiaries, TrashStore.FOLDER_NAME)
+            if (stagedTrash.exists()) stagedTrash.deleteRecursively()
         }
 
         val stagedFortune = File(staging, FORTUNE_ROOT)
@@ -727,6 +812,53 @@ object BackupManager {
     /** True for archive paths this app knows how to restore. */
     private fun isBackupPath(path: String): Boolean =
         FOLDER_ROOTS.any { root -> path == root || path.startsWith("$root/") }
+
+    /**
+     * Replaces the active part of [targetRoot] while keeping the app's own
+     * recently-deleted folder. The backup's recently-deleted folder is dropped
+     * because coexist import does not import those items.
+     */
+    private fun replaceFolderKeepingTrash(stagedRoot: File, targetRoot: File): Boolean {
+        val stagedTrash = File(stagedRoot, TrashStore.FOLDER_NAME)
+        if (stagedTrash.exists() && !stagedTrash.deleteRecursively()) return false
+
+        val parent = targetRoot.parentFile ?: return false
+        val currentTrash = File(targetRoot, TrashStore.FOLDER_NAME)
+        val savedTrash = File(
+            parent,
+            ".${targetRoot.name}.trash-keep-${System.currentTimeMillis()}"
+        )
+        val hadTrash = currentTrash.exists()
+        if (hadTrash) {
+            if (savedTrash.exists()) savedTrash.deleteRecursively()
+            if (!currentTrash.renameTo(savedTrash)) {
+                if (!currentTrash.copyRecursively(savedTrash, overwrite = true)) return false
+                currentTrash.deleteRecursively()
+            }
+        }
+
+        if (!replaceFolder(stagedRoot, targetRoot)) {
+            // Put the untouched trash back after a failed swap.
+            if (hadTrash) {
+                if (!targetRoot.exists()) targetRoot.mkdirs()
+                currentTrash.deleteRecursively()
+                if (!savedTrash.renameTo(currentTrash)) {
+                    savedTrash.copyRecursively(currentTrash, overwrite = true)
+                    savedTrash.deleteRecursively()
+                }
+            }
+            return false
+        }
+
+        if (hadTrash) {
+            if (!targetRoot.exists()) targetRoot.mkdirs()
+            if (!savedTrash.renameTo(currentTrash)) {
+                if (!savedTrash.copyRecursively(currentTrash, overwrite = true)) return false
+                savedTrash.deleteRecursively()
+            }
+        }
+        return true
+    }
 
     /**
      * Copies [stagedRoot] next to [targetRoot] first and only then swaps it in,

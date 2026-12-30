@@ -22,7 +22,7 @@ class HomeDefaultsTest {
 
         assertEquals(entries.size, regions.size)
         assertEquals(listOf(0, 0, 2, 2), box(regions.single { it.entry == HomeEntry.DIARY }))
-        assertEquals(listOf(0, 3, 1, 2), box(regions.single { it.entry == HomeEntry.ACCOUNTING }))
+        assertEquals(listOf(2, 0, 1, 1), box(regions.single { it.entry == HomeEntry.ACCOUNTING }))
         assertEquals(
             listOf(0, 2, 1, 1),
             box(regions.single { it.entry == HomeEntry.IMPORTANT_EVENT })

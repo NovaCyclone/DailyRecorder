@@ -31,6 +31,15 @@ data class LongNoteContent(
     val body: String
 )
 
+/** One long note waiting in "最近删除". */
+data class TrashLongNoteEntry(
+    val id: String,
+    val noteId: Int,
+    val title: String,
+    val deletedAt: Long,
+    val protected: Boolean
+)
+
 /**
  * Stores long notes as UTF-8 text files in one flat folder, unlike diaries
  * which are grouped by month:
@@ -65,6 +74,10 @@ class LongNoteRepository(private val rootDirectory: File) {
 
     val storageDirectory: File
         get() = rootDirectory
+
+    private val trashStore: TrashStore by lazy {
+        TrashStore(rootDirectory, ROOT_FOLDER_NAME)
+    }
 
     fun fileFor(id: Int): File = File(rootDirectory, "$id.txt")
 
@@ -241,6 +254,83 @@ class LongNoteRepository(private val rootDirectory: File) {
             val imagesDeleted = deleteImages(id)
             bodyDeleted && titleDeleted && stateDeleted && categoryDeleted && imagesDeleted
         }.getOrDefault(false)
+    }
+
+    // ---------------------------------------------------------------------
+    // Recently deleted
+    // ---------------------------------------------------------------------
+
+    @Synchronized
+    fun moveToTrash(id: Int, encryptTrash: Boolean): Boolean {
+        if (id <= 0 || !exists(id)) return false
+        val state = readState(id)
+        val files = rootDirectory.listFiles()
+            ?.filter { file -> file.isFile && belongsToLongNoteFile(file.name, id) }
+            .orEmpty()
+        if (files.isEmpty()) return false
+        val item = trashStore.createItem(id.toString(), state.isProtected) ?: return false
+        val entries = files.map { file -> file to file.name }
+        val copied = trashStore.copyFiles(item, entries, encryptTrash)
+        if (copied == null) {
+            item.directory.deleteRecursively()
+            return false
+        }
+        if (!files.all { file -> file.delete() }) {
+            trashStore.restore(item.id, rootDirectory)
+            return false
+        }
+        stateGeneration++
+        cachedStateGeneration = stateGeneration
+        stateCache.remove(id)
+        return true
+    }
+
+    /** Recently deleted long notes, newest deletion first. */
+    fun recentlyDeleted(): List<TrashLongNoteEntry> {
+        val now = System.currentTimeMillis()
+        return trashStore.items(now).mapNotNull { item -> toTrashEntry(item) }
+    }
+
+    fun trashCount(): Int = trashStore.items().size
+
+    fun hasProtectedTrash(): Boolean = trashStore.items().any { item ->
+        item.protected || item.encryptedFiles.isNotEmpty()
+    }
+
+    fun migrateTrashEncryption(enabled: Boolean): Boolean = trashStore.setEncrypted(enabled)
+
+    /** Permanently removes recently deleted items past the retention period. */
+    fun purgeTrash(): Boolean = trashStore.purgeExpired()
+
+    @Synchronized
+    fun restoreFromTrash(trashId: String): Boolean {
+        val item = trashStore.find(trashId) ?: return false
+        val noteId = item.key.toIntOrNull() ?: return false
+        if (noteId <= 0 || exists(noteId)) return false
+        val restored = trashStore.restore(trashId, rootDirectory)
+        if (restored) {
+            stateGeneration++
+            cachedStateGeneration = stateGeneration
+            stateCache.remove(noteId)
+        }
+        return restored
+    }
+
+    private fun belongsToLongNoteFile(name: String, id: Int): Boolean =
+        name == id.toString() ||
+            name.startsWith("$id.") ||
+            name.startsWith("$id-")
+
+    private fun toTrashEntry(item: TrashItem): TrashLongNoteEntry? {
+        val noteId = item.key.toIntOrNull()?.takeIf { value -> value > 0 } ?: return null
+        val title = trashStore.readText(item, "$noteId.title")?.trim().orEmpty()
+        return TrashLongNoteEntry(
+            id = item.id,
+            noteId = noteId,
+            title = title,
+            deletedAt = item.deletedAt,
+            protected = item.protected
+        )
     }
 
     // ---------------------------------------------------------------------
@@ -560,13 +650,19 @@ class LongNoteRepository(private val rootDirectory: File) {
     }
 
     private fun nextId(): Int {
-        val used = rootDirectory.listFiles()
+        val active = rootDirectory.listFiles()
             ?.asSequence()
             ?.mapNotNull { file -> file.nameWithoutExtension.toIntOrNull() }
             ?.filter { value -> value > 0 }
             ?.maxOrNull()
             ?: 0
-        return used + 1
+        // A note waiting in "最近删除" still owns its id. Reusing it would
+        // collide with the images and sidecars that are restored later.
+        val trashed = trashStore.readAll()
+            .mapNotNull { item -> item.key.toIntOrNull() }
+            .maxOrNull()
+            ?: 0
+        return maxOf(active, trashed) + 1
     }
 
     private fun nextImageFile(id: Int, extension: String): File {

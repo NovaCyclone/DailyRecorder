@@ -63,6 +63,70 @@ class FortuneLogicStore(private val fortuneStore: FortuneStore) {
         }.getOrDefault(false)
     }
 
+    /**
+     * Merges another fortune folder into this one. Prompt files keep their
+     * local lines and append backup lines that are not already present.
+     * Custom rules are added without replacing local rules: identical rules
+     * are skipped and an id collision with different content gets a new id.
+     */
+    fun mergeFromFolder(folder: File): Boolean {
+        if (!folder.isDirectory) return true
+        val sourceStore = FortuneStore(folder)
+        val sourceLogics = FortuneLogicStore(sourceStore)
+
+        val targetFiles = fortuneStore.existingFileNames().toMutableSet()
+        for (name in sourceStore.existingFileNames()) {
+            if (name == CONFIG_FILE_NAME || !fortuneStore.isSafeFileName(name)) continue
+            val incoming = sourceStore.readPrompts(name)
+            val existing = fortuneStore.readPrompts(name)
+            val merged = existing + incoming.filterNot { line -> existing.contains(line) }
+            val missingTargetFile = name !in targetFiles
+            if (merged != existing || (missingTargetFile && incoming.isNotEmpty())) {
+                if (!fortuneStore.writePrompts(name, merged)) return false
+                targetFiles += name
+            } else if (missingTargetFile) {
+                if (!fortuneStore.writePrompts(name, emptyList())) return false
+                targetFiles += name
+            }
+        }
+
+        val incomingLogics = sourceLogics.load()
+        if (incomingLogics.isEmpty()) return true
+        val merged = load().toMutableList()
+        var changed = false
+        for (logic in incomingLogics) {
+            if (merged.any { existing -> sameLogic(existing, logic) }) continue
+            val imported = if (merged.any { existing -> existing.id == logic.id }) {
+                logic.copy(id = uniqueId(logic.id, merged))
+            } else {
+                logic
+            }
+            merged += imported
+            changed = true
+        }
+        return if (changed) save(merged) else true
+    }
+
+    private fun uniqueId(base: String, existing: List<FortuneLogic>): String {
+        var candidate = base
+        while (existing.any { logic -> logic.id == candidate }) {
+            candidate = newId()
+        }
+        return candidate
+    }
+
+    private fun sameLogic(a: FortuneLogic, b: FortuneLogic): Boolean =
+        a.category == b.category &&
+            a.control == b.control &&
+            a.comparator == b.comparator &&
+            a.weight == b.weight &&
+            a.fileName == b.fileName &&
+            a.value1 == b.value1 &&
+            a.value2 == b.value2 &&
+            a.durationComparator == b.durationComparator &&
+            a.durationValue1 == b.durationValue1 &&
+            a.durationValue2 == b.durationValue2
+
     /** Creates the default rule once, when no config file exists yet. */
     fun ensureSeeded() {
         val file = configFile()

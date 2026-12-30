@@ -181,6 +181,8 @@ class PinActivity : AppCompatActivity() {
             purpose == SecurityPurpose.DIARY -> getText(R.string.security_diary_locked_title)
             purpose == SecurityPurpose.LONG_NOTE -> getText(R.string.security_long_note_locked_title)
             purpose == SecurityPurpose.HIDDEN -> getText(R.string.security_hidden_title)
+            purpose == SecurityPurpose.CATEGORY -> getText(R.string.security_category_locked_title)
+            purpose == SecurityPurpose.TRASH -> getText(R.string.security_trash_locked_title)
             else -> getText(R.string.security_app_locked_title)
         }
         binding.pinTitle.text = title
@@ -193,6 +195,8 @@ class PinActivity : AppCompatActivity() {
             SecurityPurpose.DIARY -> getString(R.string.security_diary_locked_subtitle)
             SecurityPurpose.LONG_NOTE -> getString(R.string.security_long_note_locked_subtitle)
             SecurityPurpose.HIDDEN -> getString(R.string.security_hidden_subtitle)
+            SecurityPurpose.CATEGORY -> getString(R.string.security_category_locked_subtitle)
+            SecurityPurpose.TRASH -> getString(R.string.security_trash_locked_subtitle)
         }
     }
 
@@ -256,6 +260,12 @@ class PinActivity : AppCompatActivity() {
                 SecuritySession.markLongNoteUnlocked(it)
             }
             SecurityPurpose.HIDDEN -> SecuritySession.revealDiaryHidden()
+            SecurityPurpose.CATEGORY -> module?.let { unlocked ->
+                SecuritySession.markCategoryUnlocked(unlocked, date)
+            }
+            SecurityPurpose.TRASH -> module?.let { unlocked ->
+                SecuritySession.revealTrash(unlocked)
+            }
         }
         setResult(RESULT_OK)
         finish()

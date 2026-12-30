@@ -42,7 +42,7 @@ object CategoryUi {
      */
     fun signature(categories: List<NoteCategory>): String =
         categories.joinToString("|") { category ->
-            "${category.id}:${category.name}:${category.color ?: 0}"
+            "${category.id}:${category.name}:${category.color ?: 0}:${if (category.hidden) 1 else 0}"
         }
 
     /** Display color of one category (or of the uncategorized row). */

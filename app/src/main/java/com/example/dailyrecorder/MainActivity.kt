@@ -77,6 +77,7 @@ class MainActivity : BaseActivity() {
     private var swipeTracking = false
     private var suppressCardClick = false
 
+    private var categoryEntries: List<DiaryEntry> = emptyList()
     private var normalEntries: List<DiaryEntry> = emptyList()
     private var hiddenEntries: List<DiaryEntry> = emptyList()
     private var normalBodyCache: Map<String, String>? = null
@@ -245,6 +246,10 @@ class MainActivity : BaseActivity() {
 
     private fun openCategory(row: CategoryRow) {
         if (suppressCardClick) return
+        if (row.trash) {
+            TrashActivity.open(this, TrashActivity.MODULE_DIARY)
+            return
+        }
         val category = row.category
         if (category == null) {
             CategoryDiariesActivity.openUncategorized(this)
@@ -282,7 +287,7 @@ class MainActivity : BaseActivity() {
         }
         val counts = HashMap<String, Int>()
         var uncategorized = 0
-        normalEntries.forEach { entry ->
+        categoryEntries.forEach { entry ->
             val category = categoryStore.resolve(entry.category)
             if (category == null) {
                 uncategorized++
@@ -290,22 +295,43 @@ class MainActivity : BaseActivity() {
                 counts[category.id] = (counts[category.id] ?: 0) + 1
             }
         }
-        val rows = categories.map { category ->
-            CategoryRow(
-                category = category,
-                count = counts[category.id] ?: 0,
-                color = categoryColors[category.id] ?: CategoryUi.uncategorizedColor
+        val trashCount = repository.trashCount()
+        val rows = buildList {
+            add(
+                CategoryRow(
+                    category = null,
+                    count = trashCount,
+                    color = AppearanceColors.themeColor(this@MainActivity),
+                    trash = true,
+                    locked = TrashActivity.requiresPin(
+                        this@MainActivity,
+                        TrashActivity.MODULE_DIARY
+                    )
+                )
             )
-        } + CategoryRow(
-            category = null,
-            count = uncategorized,
-            color = CategoryUi.uncategorizedColor
-        )
+            addAll(
+                categories.map { category ->
+                    CategoryRow(
+                        category = category,
+                        count = counts[category.id] ?: 0,
+                        color = categoryColors[category.id] ?: CategoryUi.uncategorizedColor
+                    )
+                }
+            )
+            add(
+                CategoryRow(
+                    category = null,
+                    count = uncategorized,
+                    color = CategoryUi.uncategorizedColor
+                )
+            )
+        }
         categoryAdapter.submitList(rows)
 
-        val isEmpty = categories.isEmpty() && uncategorized == 0
-        binding.categoryRecyclerView.isVisible = !isEmpty
-        binding.categoryEmptyState.isVisible = isEmpty
+        // The recently-deleted row is always present, so the old completely
+        // empty category page no longer exists.
+        binding.categoryRecyclerView.isVisible = true
+        binding.categoryEmptyState.isVisible = false
     }
 
     /**
@@ -744,19 +770,30 @@ class MainActivity : BaseActivity() {
     // ---------------------------------------------------------------------
 
     private fun refreshNormalList() {
-        normalEntries = repository.listEntries(includeHidden = false)
+        categoryEntries = repository.listEntries(includeHidden = false)
+        normalEntries = categoryEntries.filter { entry ->
+            categoryStore.resolve(entry.category)?.hidden != true
+        }
         normalListLoaded = true
         normalBodyCache = null
         applyFilter(Page.NORMAL)
     }
 
     private fun refreshHiddenList() {
-        hiddenEntries = if (SecuritySession.isDiaryHiddenRevealed()) {
-            repository.hiddenEntries()
+        if (SecuritySession.isDiaryHiddenRevealed()) {
+            val hiddenByCategory = categoryEntries.filter { entry ->
+                categoryStore.resolve(entry.category)?.hidden == true
+            }
+            // The hidden page contains both individually hidden diaries and
+            // every diary of a hidden category, each as its own card.
+            hiddenEntries = (repository.hiddenEntries() + hiddenByCategory)
+                .distinctBy { entry -> entry.date }
+                .sortedByDescending { entry -> entry.date }
+            hiddenListLoaded = true
         } else {
-            emptyList()
+            hiddenEntries = emptyList()
+            hiddenListLoaded = false
         }
-        hiddenListLoaded = SecuritySession.isDiaryHiddenRevealed()
         hiddenBodyCache = null
         applyFilter(Page.HIDDEN)
     }

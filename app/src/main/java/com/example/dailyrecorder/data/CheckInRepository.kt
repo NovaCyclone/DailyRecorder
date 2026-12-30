@@ -384,6 +384,138 @@ class CheckInRepository(private val rootDirectory: File) {
     fun readRouteEntries(date: String): List<CheckInEntry> =
         readRoute(date).mapNotNull { id -> readEntry(id) }
 
+    /**
+     * Merges another check-in folder into this one. Local entries are kept.
+     * An identical local entry is skipped, while a different entry that uses
+     * the same id is imported with a fresh id. Route files are merged as an
+     * ordered union of their points.
+     */
+    @Synchronized
+    fun mergeFromFolder(folder: File): Boolean {
+        if (!folder.isDirectory) return true
+        val source = CheckInRepository(folder)
+        val idMap = mutableMapOf<String, String>()
+
+        for (entry in source.listEntries()) {
+            val targetId = when {
+                !entryExists(entry.id) -> entry.id
+                sameEntry(source, entry.id) -> entry.id
+                else -> newIdForDate(dateOf(entry.id))
+            }
+            if (targetId == entry.id) {
+                if (!entryExists(entry.id)) {
+                    if (!copyEntryKeepingId(source, entry.id)) return false
+                }
+            } else {
+                if (!copyEntryWithNewId(source, entry.id, targetId)) return false
+            }
+            idMap[entry.id] = targetId
+        }
+
+        for ((date, route) in source.readAllRoutes()) {
+            val mapped = route.mapNotNull { id -> idMap[id] }
+            if (mapped.isEmpty()) continue
+            val current = readRoute(date)
+            val merged = (current + mapped).distinct()
+            if (merged.size < 2 || merged == current) continue
+            if (!saveRoute(date, merged)) return false
+        }
+        return true
+    }
+
+    private fun entryExists(id: String): Boolean =
+        fileFor(id).exists() ||
+            placeFile(id).exists() ||
+            locationFile(id).exists() ||
+            titleFile(id).exists() ||
+            imageFiles(id).isNotEmpty()
+
+    private fun sameEntry(source: CheckInRepository, id: String): Boolean {
+        val incoming = source.readEntry(id) ?: return true
+        val current = readEntry(id) ?: return false
+        if (incoming.placeName != current.placeName ||
+            incoming.body != current.body ||
+            incoming.location != current.location
+        ) {
+            return false
+        }
+        val sourceImages = source.imageFiles(id).associateBy { file -> file.name }
+        val currentImages = imageFiles(id).associateBy { file -> file.name }
+        if (sourceImages.keys != currentImages.keys) return false
+        return sourceImages.all { (name, file) ->
+            val other = currentImages[name] ?: return@all false
+            runCatching { other.readBytes().contentEquals(file.readBytes()) }.getOrDefault(false)
+        }
+    }
+
+    private fun imageFiles(id: String): List<File> {
+        val directory = monthDirectory(id)
+        return directory.listFiles()
+            ?.filter { file ->
+                file.isFile &&
+                    file.name.startsWith("$id-") &&
+                    !file.name.endsWith(".tmp")
+            }
+            .orEmpty()
+    }
+
+    private fun copyEntryKeepingId(source: CheckInRepository, id: String): Boolean {
+        val sourceDirectory = source.monthDirectory(id)
+        val targetDirectory = ensureMonthDirectory(id)
+        val files = sourceDirectory.listFiles()
+            ?.filter { file ->
+                file.isFile &&
+                    belongsToEntry(file.name, id) &&
+                    !file.name.endsWith(".tmp")
+            }
+            .orEmpty()
+        if (files.isEmpty()) return false
+        return files.all { file ->
+            runCatching {
+                file.copyTo(File(targetDirectory, file.name), overwrite = false)
+                true
+            }.getOrDefault(false)
+        }
+    }
+
+    private fun copyEntryWithNewId(
+        source: CheckInRepository,
+        sourceId: String,
+        targetId: String
+    ): Boolean {
+        val entry = source.readEntry(sourceId) ?: return false
+        val images = source.imageFiles(sourceId)
+        val renamed = images.associateWith { file ->
+            targetId + file.name.removePrefix(sourceId)
+        }
+        var body = entry.body
+        renamed.forEach { (file, newName) ->
+            body = body.replace("](${file.name})", "]($newName)")
+        }
+        if (!saveEntry(targetId, entry.placeName, body, entry.location)) return false
+        val targetDirectory = ensureMonthDirectory(targetId)
+        return renamed.all { (file, newName) ->
+            runCatching {
+                file.copyTo(File(targetDirectory, newName), overwrite = false)
+                true
+            }.getOrDefault(false)
+        }
+    }
+
+    private fun belongsToEntry(name: String, id: String): Boolean =
+        name == id ||
+            name.startsWith("$id.") ||
+            name.startsWith("$id-")
+
+    private fun newIdForDate(date: String): String {
+        var millis = System.currentTimeMillis()
+        while (true) {
+            val candidate = "$date-$millis"
+            if (!entryExists(candidate)) return candidate
+            millis++
+        }
+    }
+
     // ---------------------------------------------------------------------
     // Images
     // ---------------------------------------------------------------------

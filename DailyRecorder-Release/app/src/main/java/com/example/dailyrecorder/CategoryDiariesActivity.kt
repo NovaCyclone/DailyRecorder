@@ -8,14 +8,16 @@ import androidx.core.view.isVisible
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.example.dailyrecorder.data.DiaryDates
 import com.example.dailyrecorder.data.DiaryEntry
+import com.example.dailyrecorder.data.DiaryLockState
 import com.example.dailyrecorder.data.DiaryRepository
 import com.example.dailyrecorder.data.NoteCategory
 import com.example.dailyrecorder.data.NoteCategoryStore
 import com.example.dailyrecorder.databinding.ActivityCategoryEntriesBinding
+import com.example.dailyrecorder.security.SecurityModule
+import com.example.dailyrecorder.security.SecuritySession
 import com.example.dailyrecorder.ui.AppearanceCards
 import com.example.dailyrecorder.ui.BackgroundUi
 import com.example.dailyrecorder.ui.BaseActivity
-import com.example.dailyrecorder.ui.CategoryDialogs
 import com.example.dailyrecorder.ui.CategoryUi
 import com.example.dailyrecorder.ui.DiaryAdapter
 import com.example.dailyrecorder.ui.ThemeUi
@@ -59,6 +61,7 @@ class CategoryDiariesActivity : BaseActivity() {
     private var categoryName: String = ""
     private var uncategorized = false
     private var category: NoteCategory? = null
+    private var lastKnownHidden = false
     private var appliedCardSignature: String? = null
     private var categoryColors: Map<String, Int> = emptyMap()
     private var categorySignature: String = ""
@@ -72,10 +75,6 @@ class CategoryDiariesActivity : BaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        binding = ActivityCategoryEntriesBinding.inflate(layoutInflater)
-        setContentView(binding.root)
-        applyEdgeToEdge(binding.contentRoot, binding.appBar)
-
         repository = DiaryRepository.from(this)
         categoryStore = NoteCategoryStore.from(this, NoteCategoryStore.DIARY_ROOT)
 
@@ -88,6 +87,11 @@ class CategoryDiariesActivity : BaseActivity() {
             finish()
             return
         }
+        lastKnownHidden = category?.hidden == true
+
+        binding = ActivityCategoryEntriesBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+        applyEdgeToEdge(binding.contentRoot, binding.appBar)
 
         binding.recyclerView.layoutManager = LinearLayoutManager(this)
         binding.recyclerView.adapter = adapter
@@ -124,6 +128,12 @@ class CategoryDiariesActivity : BaseActivity() {
                 finish()
                 return
             }
+            if (loaded.hidden && !lastKnownHidden) {
+                // Hiding the category from its own editor keeps the current
+                // screen accessible until the user leaves it.
+                SecuritySession.markCategoryUnlocked(SecurityModule.DIARY, loaded.id)
+            }
+            lastKnownHidden = loaded.hidden
             category = loaded
         }
         val cardSignature = AppearanceCards.signature(this)
@@ -138,11 +148,33 @@ class CategoryDiariesActivity : BaseActivity() {
     }
 
     private fun openDiary(entry: DiaryEntry) {
+        if (entry.security == DiaryLockState.HIDDEN) {
+            SecuritySession.markDiaryUnlocked(entry.date)
+        }
         DiaryActivity.open(
             context = this,
             date = entry.date,
             editMode = entry.date == DiaryDates.today()
         )
+    }
+
+    /** The category id used by the hidden-category PIN gate. */
+    fun categoryKey(): String = categoryId.orEmpty()
+
+    /** True when this category is hidden and its PIN was not entered yet. */
+    fun isCategoryHiddenAndLocked(): Boolean {
+        val current = category ?: return false
+        return current.hidden &&
+            !SecuritySession.isCategoryUnlocked(SecurityModule.DIARY, current.id)
+    }
+
+    override fun onDestroy() {
+        if (isFinishing) {
+            categoryId?.let { id ->
+                SecuritySession.lockCategory(SecurityModule.DIARY, id)
+            }
+        }
+        super.onDestroy()
     }
 
     private fun matches(entry: DiaryEntry): Boolean {
@@ -161,7 +193,7 @@ class CategoryDiariesActivity : BaseActivity() {
         val labelsChanged = colors != categoryColors || signature != categorySignature
         categoryColors = colors
         categorySignature = signature
-        val entries = repository.listEntries(includeHidden = false)
+        val entries = repository.listEntries(includeHidden = category?.hidden == true)
             .filter { entry -> matches(entry) }
         adapter.submitList(entries)
         if (labelsChanged) {
@@ -191,17 +223,11 @@ class CategoryDiariesActivity : BaseActivity() {
 
     private fun editCategory() {
         val current = category ?: return
-        val count = adapter.itemCount
-        CategoryDialogs.showEdit(
-            activity = this,
-            store = categoryStore,
-            category = current,
-            count = count,
-            onChanged = {
-                category = categoryStore.find(current.id)
-                refreshEntries()
-            },
-            onDeleted = { finish() }
+        EditCategoryActivity.open(
+            context = this,
+            root = NoteCategoryStore.DIARY_ROOT,
+            categoryId = current.id,
+            count = adapter.itemCount
         )
     }
 

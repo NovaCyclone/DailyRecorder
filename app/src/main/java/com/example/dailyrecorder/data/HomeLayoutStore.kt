@@ -171,17 +171,17 @@ object HomeLayoutStore {
 
     /**
      * Fixed desktop position of each entry when the whole desktop is shown,
-     * matching the Redmi Note 11e layout: the diary and the footprint card on
-     * top with remember under the footprint, the important-event card beside
-     * the 2x2 schedule card, then the tall accounting card and the wide
-     * long-note card. The last row stays free.
+     * matching the current Redmi home layout: the 2x2 diary and 1x1 accounting
+     * on top, remember under accounting, the important-event card beside the
+     * 2x2 schedule card, the tall footprint card under the diary, and the wide
+     * long-note card at the bottom. The last row stays free.
      */
     private fun desktopRegion(entry: HomeEntry): HomeRegion = when (entry) {
         HomeEntry.DIARY -> HomeRegion(0, 0, 2, 2, entry)
-        HomeEntry.ACCOUNTING -> HomeRegion(0, 3, 1, 2, entry)
+        HomeEntry.ACCOUNTING -> HomeRegion(2, 0, 1, 1, entry)
         HomeEntry.IMPORTANT_EVENT -> HomeRegion(0, 2, 1, 1, entry)
         HomeEntry.SCHEDULE -> HomeRegion(1, 2, 2, 2, entry)
-        HomeEntry.MAP -> HomeRegion(2, 0, 1, 1, entry)
+        HomeEntry.MAP -> HomeRegion(0, 3, 1, 2, entry)
         HomeEntry.LONG_NOTE -> HomeRegion(1, 4, 2, 1, entry)
         HomeEntry.REMEMBER -> HomeRegion(2, 1, 1, 1, entry)
     }

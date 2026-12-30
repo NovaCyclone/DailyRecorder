@@ -19,9 +19,13 @@ import com.example.dailyrecorder.AccountingChartActivity
 import com.example.dailyrecorder.AccountingEditActivity
 import com.example.dailyrecorder.AlarmRingingActivity
 import com.example.dailyrecorder.CalendarActivity
+import com.example.dailyrecorder.CategoryDiariesActivity
+import com.example.dailyrecorder.CategoryNotesActivity
 import com.example.dailyrecorder.CheckInActivity
 import com.example.dailyrecorder.CheckInLocationActivity
 import com.example.dailyrecorder.DiaryActivity
+import com.example.dailyrecorder.EditCategoryActivity
+import com.example.dailyrecorder.EditTrashActivity
 import com.example.dailyrecorder.EventEditActivity
 import com.example.dailyrecorder.ForgotPasswordActivity
 import com.example.dailyrecorder.FortuneActivity
@@ -38,6 +42,8 @@ import com.example.dailyrecorder.PinActivity
 import com.example.dailyrecorder.R
 import com.example.dailyrecorder.RouteDetailActivity
 import com.example.dailyrecorder.ScheduleActivity
+import com.example.dailyrecorder.TrashActivity
+import com.example.dailyrecorder.data.NoteCategoryStore
 import com.example.dailyrecorder.security.SecurityModule
 import com.example.dailyrecorder.security.SecurityPurpose
 import com.example.dailyrecorder.security.SecuritySession
@@ -55,7 +61,8 @@ object SecurityGate {
     private data class Requirement(
         val purpose: SecurityPurpose,
         val module: SecurityModule?,
-        val titleRes: Int
+        val titleRes: Int,
+        val key: String = ""
     )
 
     fun attach(activity: BaseActivity) {
@@ -78,6 +85,7 @@ object SecurityGate {
             context = activity,
             purpose = requirement.purpose,
             module = requirement.module,
+            date = requirement.key,
             titleRes = requirement.titleRes
         )
         activity.launchSecurityPin(intent)
@@ -89,7 +97,12 @@ object SecurityGate {
             // Cancelling a module/diary prompt returns to the previous screen.
             // Cancelling the app lock leaves the task in the background; do not
             // relaunch the PIN page immediately (the next onResume will).
-            if (requirement != null && requirement.purpose == SecurityPurpose.MODULE) {
+            if (requirement != null && requirement.purpose in setOf(
+                    SecurityPurpose.MODULE,
+                    SecurityPurpose.CATEGORY,
+                    SecurityPurpose.TRASH
+                )
+            ) {
                 activity.finish()
             }
             return
@@ -115,20 +128,68 @@ object SecurityGate {
         // corrupted preference from locking the user out with no way to unlock.
         if (!SecurityStore.hasPin(activity)) return null
 
-        val module = moduleFor(activity) ?: return null
-        if (!SecurityStore.isModuleLocked(activity, module)) return null
-        if (SecuritySession.isModuleUnlocked(module)) return null
-        return Requirement(
-            purpose = SecurityPurpose.MODULE,
-            module = module,
-            titleRes = module.titleRes
-        )
+        val module = moduleFor(activity)
+        if (module != null &&
+            SecurityStore.isModuleLocked(activity, module) &&
+            !SecuritySession.isModuleUnlocked(module)
+        ) {
+            return Requirement(
+                purpose = SecurityPurpose.MODULE,
+                module = module,
+                titleRes = module.titleRes
+            )
+        }
+
+        // A category hidden from the normal list still has its row on the
+        // category page, but opening it asks for the PIN first.
+        if (activity is CategoryDiariesActivity && activity.isCategoryHiddenAndLocked()) {
+            return Requirement(
+                purpose = SecurityPurpose.CATEGORY,
+                module = SecurityModule.DIARY,
+                titleRes = 0,
+                key = activity.categoryKey()
+            )
+        }
+        if (activity is CategoryNotesActivity && activity.isCategoryHiddenAndLocked()) {
+            return Requirement(
+                purpose = SecurityPurpose.CATEGORY,
+                module = SecurityModule.LONG_NOTE,
+                titleRes = 0,
+                key = activity.categoryKey()
+            )
+        }
+
+        // The "最近删除" folder is optional-encrypted. A protected item also
+        // keeps the PIN requirement even when encryption for ordinary items
+        // was turned off later.
+        if (activity is TrashActivity &&
+            activity.requiresTrashPin() &&
+            !SecuritySession.isTrashRevealed(activity.trashSecurityModule)
+        ) {
+            return Requirement(
+                purpose = SecurityPurpose.TRASH,
+                module = activity.trashSecurityModule,
+                titleRes = 0
+            )
+        }
+        if (activity is EditTrashActivity &&
+            activity.requiresTrashPin() &&
+            !SecuritySession.isTrashRevealed(activity.trashSecurityModule)
+        ) {
+            return Requirement(
+                purpose = SecurityPurpose.TRASH,
+                module = activity.trashSecurityModule,
+                titleRes = 0
+            )
+        }
+        return null
     }
 
     private fun moduleFor(activity: Activity): SecurityModule? = when (activity) {
         is MainActivity,
         is DiaryActivity,
         is CalendarActivity,
+        is CategoryDiariesActivity,
         is MoodChartActivity,
         is FortuneActivity -> SecurityModule.DIARY
 
@@ -147,7 +208,18 @@ object SecurityGate {
         is AccountingChartActivity -> SecurityModule.ACCOUNTING
 
         is LongNotesActivity,
-        is LongNoteActivity -> SecurityModule.LONG_NOTE
+        is LongNoteActivity,
+        is CategoryNotesActivity -> SecurityModule.LONG_NOTE
+
+        is TrashActivity -> activity.trashSecurityModule
+
+        is EditTrashActivity -> activity.trashSecurityModule
+
+        is EditCategoryActivity -> if (activity.categoryRoot() == NoteCategoryStore.LONG_NOTE_ROOT) {
+            SecurityModule.LONG_NOTE
+        } else {
+            SecurityModule.DIARY
+        }
 
         is ImportantEventsActivity,
         is ImportantEventSearchActivity,

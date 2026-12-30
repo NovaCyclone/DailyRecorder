@@ -6,6 +6,7 @@ import android.widget.TextView
 import androidx.core.view.isVisible
 import com.example.dailyrecorder.data.DiaryDates
 import com.example.dailyrecorder.data.DiaryRepository
+import com.example.dailyrecorder.data.NoteCategoryStore
 import com.example.dailyrecorder.databinding.ActivityMoodChartBinding
 import com.example.dailyrecorder.ui.AppearanceCards
 import com.example.dailyrecorder.ui.AppearanceColors
@@ -32,6 +33,7 @@ class MoodChartActivity : BaseActivity() {
 
     private lateinit var binding: ActivityMoodChartBinding
     private lateinit var repository: DiaryRepository
+    private lateinit var categoryStore: NoteCategoryStore
     private var tab = Tab.MOOD
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -40,6 +42,7 @@ class MoodChartActivity : BaseActivity() {
         setContentView(binding.root)
         applyEdgeToEdge(binding.contentRoot, binding.appBar)
         repository = DiaryRepository.from(this)
+        categoryStore = NoteCategoryStore.from(this, NoteCategoryStore.DIARY_ROOT)
 
         tab = savedInstanceState?.getString(STATE_TAB)
             ?.let { stored -> runCatching { Tab.valueOf(stored) }.getOrNull() }
@@ -151,12 +154,19 @@ class MoodChartActivity : BaseActivity() {
     }
 
     private fun buildCharts() {
-        val moods = repository.allMoods()
+        val entries = visibleEntries()
+        val visibleDates = entries.mapTo(mutableSetOf()) { entry -> entry.date }
+        val moods = repository.allMoods().filterKeys { date -> date in visibleDates }
         val today = DiaryDates.today()
 
         buildDailyChart(moods, today)
         buildWeeklyChart(moods, today)
-        buildWordCountCharts(today)
+        buildWordCountCharts(entries, today)
+    }
+
+    /** Normal-page entries: entries of a hidden category are not counted. */
+    private fun visibleEntries() = repository.listEntries().filter { entry ->
+        categoryStore.resolve(entry.category)?.hidden != true
     }
 
     private fun buildDailyChart(moods: Map<String, Int>, today: String) {
@@ -215,8 +225,10 @@ class MoodChartActivity : BaseActivity() {
     // Word-count statistics
     // ---------------------------------------------------------------------
 
-    private fun buildWordCountCharts(today: String) {
-        val entries = repository.listEntries()
+    private fun buildWordCountCharts(
+        entries: List<com.example.dailyrecorder.data.DiaryEntry>,
+        today: String
+    ) {
         val emptyText = getString(R.string.word_count_chart_empty)
         binding.wordDailyChart.setEmptyText(emptyText)
         binding.wordWeeklyChart.setEmptyText(emptyText)

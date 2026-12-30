@@ -12,6 +12,8 @@ object SecuritySession {
     private val unlockedModules = mutableSetOf<SecurityModule>()
     private val unlockedDiaries = mutableSetOf<String>()
     private val unlockedLongNotes = mutableSetOf<Int>()
+    private val unlockedCategories = mutableSetOf<String>()
+    private val unlockedTrash = mutableSetOf<SecurityModule>()
 
     @Volatile
     private var diaryHiddenRevealed = false
@@ -50,6 +52,30 @@ object SecuritySession {
         unlockedLongNotes += id
     }
 
+    fun isCategoryUnlocked(module: SecurityModule, categoryId: String): Boolean =
+        unlockedCategories.contains(categoryKey(module, categoryId))
+
+    fun markCategoryUnlocked(module: SecurityModule, categoryId: String) {
+        unlockedCategories += categoryKey(module, categoryId)
+    }
+
+    fun lockCategory(module: SecurityModule, categoryId: String) {
+        unlockedCategories -= categoryKey(module, categoryId)
+    }
+
+    fun isTrashRevealed(module: SecurityModule): Boolean = unlockedTrash.contains(module)
+
+    fun revealTrash(module: SecurityModule) {
+        unlockedTrash += module
+    }
+
+    fun hideTrash(module: SecurityModule) {
+        unlockedTrash -= module
+    }
+
+    private fun categoryKey(module: SecurityModule, categoryId: String): String =
+        "${module.key}:$categoryId"
+
     fun isDiaryHiddenRevealed(): Boolean = diaryHiddenRevealed
 
     fun revealDiaryHidden() {
@@ -77,6 +103,8 @@ object SecuritySession {
         unlockedModules.clear()
         unlockedDiaries.clear()
         unlockedLongNotes.clear()
+        unlockedCategories.clear()
+        unlockedTrash.clear()
         diaryHiddenRevealed = false
         longNoteHiddenRevealed = false
         passwordSettingsUnlocked = false

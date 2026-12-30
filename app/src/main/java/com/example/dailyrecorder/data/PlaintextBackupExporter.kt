@@ -1,6 +1,8 @@
 package com.example.dailyrecorder.data
 
 import android.content.Context
+import com.example.dailyrecorder.security.SecurityModule
+import com.example.dailyrecorder.security.SecurityStore
 import com.example.dailyrecorder.security.Vault
 import java.io.File
 import java.io.OutputStream
@@ -17,8 +19,14 @@ object PlaintextBackupExporter {
     enum class Choice { ENCRYPTED, PLAINTEXT }
 
     fun hasProtectedFiles(context: Context): Boolean = runCatching {
-        DiaryRepository.from(context).hasProtectedEntries() ||
-            LongNoteRepository.from(context).hasProtectedEntries()
+        val diaries = DiaryRepository.from(context)
+        val longNotes = LongNoteRepository.from(context)
+        diaries.hasProtectedEntries() ||
+            longNotes.hasProtectedEntries() ||
+            diaries.hasProtectedTrash() ||
+            longNotes.hasProtectedTrash() ||
+            SecurityStore.isTrashEncrypted(context, SecurityModule.DIARY) ||
+            SecurityStore.isTrashEncrypted(context, SecurityModule.LONG_NOTE)
     }.getOrDefault(false)
 
     private val ROOTS = listOf(
@@ -103,21 +111,34 @@ object PlaintextBackupExporter {
         val files = root.walkTopDown().filter { it.isFile }.toList()
         for (file in files) {
             val relative = file.relativeTo(root.parentFile ?: root).invariantSeparatorsPath
+            val aad = TrashStore.originalAadPath(relative)
             if (file.extension.equals("security", ignoreCase = true)) {
                 if (!file.delete()) return false
                 continue
             }
             val bytes = runCatching { file.readBytes() }.getOrNull() ?: return false
-            if (Vault.isEncryptedBytes(bytes)) {
-                val plain = Vault.decryptBytes(bytes, relative) ?: return false
-                if (!writeBytes(file, plain)) return false
-                continue
-            }
+            // Text payloads and binary payloads share the same "DRV1" magic,
+            // so recognize the text format first. Images that are not encrypted
+            // text fall through to the binary branch.
             val text = runCatching { String(bytes, Charsets.UTF_8) }.getOrNull()
             if (text != null && Vault.isEncryptedText(text)) {
-                val plain = Vault.decryptText(text, relative) ?: return false
-                if (!writeText(file, plain)) return false
+                val plain = Vault.decryptText(text, aad)
+                if (plain != null) {
+                    if (!writeText(file, plain)) return false
+                    continue
+                }
             }
+            if (Vault.isEncryptedBytes(bytes)) {
+                val plain = Vault.decryptBytes(bytes, aad) ?: return false
+                if (!writeBytes(file, plain)) return false
+            }
+        }
+        // The plaintext archive deliberately forgets protection. Reflect that
+        // in the recently-deleted metadata so a later restore does not try to
+        // decrypt files that are already plain.
+        val trashStore = TrashStore(root, root.name)
+        if (!trashStore.readAll().all { item -> trashStore.clearProtection(item) }) {
+            return false
         }
         return true
     }

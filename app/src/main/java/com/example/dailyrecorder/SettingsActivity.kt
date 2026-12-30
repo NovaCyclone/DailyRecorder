@@ -27,6 +27,8 @@ import com.example.dailyrecorder.ui.PinDialog
 import com.example.dailyrecorder.ui.ThemeUi
 import com.example.dailyrecorder.widget.ScheduleWidgetUpdater
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import java.io.File
+import java.io.InputStream
 
 class SettingsActivity : BaseActivity() {
 
@@ -358,7 +360,7 @@ class SettingsActivity : BaseActivity() {
         }
         view.mergeButton.setOnClickListener {
             dialog.dismiss()
-            performImport(uri, BackupManager.ImportMode.MERGE)
+            checkMergeTrash(uri)
         }
         dialog.show()
     }
@@ -417,6 +419,56 @@ class SettingsActivity : BaseActivity() {
         }.start()
     }
 
+    private fun checkMergeTrash(uri: Uri) {
+        if (backupRunning) {
+            toast(R.string.backup_running)
+            return
+        }
+        backupRunning = true
+        Thread {
+            val hasTrash = runCatching {
+                openBackupInput(uri)?.use { input ->
+                    BackupManager.containsRecentlyDeleted(input)
+                } ?: false
+            }.getOrDefault(false)
+            runOnUiThread {
+                backupRunning = false
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (hasTrash) {
+                    confirmMergeWithTrash(uri)
+                } else {
+                    performImport(uri, BackupManager.ImportMode.MERGE)
+                }
+            }
+        }.start()
+    }
+
+    private fun confirmMergeWithTrash(uri: Uri) {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.backup_merge_trash_title)
+            .setMessage(R.string.backup_merge_trash_message)
+            .setNegativeButton(R.string.backup_merge_trash_cancel, null)
+            .setPositiveButton(R.string.backup_merge_trash_continue) { _, _ ->
+                performImport(uri, BackupManager.ImportMode.MERGE)
+            }
+            .show()
+    }
+
+    /**
+     * Opens the picked backup file. Some third-party file pickers (for example
+     * ZArchiver) return a provider URI whose provider is not registered for the
+     * receiving app, so ContentResolver cannot open it. Their URI still carries
+     * the real shared-storage path, which this app can read directly.
+     */
+    private fun openBackupInput(uri: Uri): InputStream? {
+        val fromProvider = runCatching { contentResolver.openInputStream(uri) }.getOrNull()
+        if (fromProvider != null) return fromProvider
+        val path = uri.path?.let { value -> Uri.decode(value) } ?: return null
+        val file = runCatching { File(path) }.getOrNull() ?: return null
+        if (!file.isFile || !file.canRead()) return null
+        return runCatching { file.inputStream() }.getOrNull()
+    }
+
     private fun performImport(uri: Uri, mode: BackupManager.ImportMode) {
         if (backupRunning) {
             toast(R.string.backup_running)
@@ -426,7 +478,7 @@ class SettingsActivity : BaseActivity() {
         toast(R.string.backup_importing)
         Thread {
             val result = runCatching {
-                contentResolver.openInputStream(uri)?.use { input ->
+                openBackupInput(uri)?.use { input ->
                     BackupManager.importBackup(this, input, mode)
                 } ?: BackupManager.ImportResult.FAILED
             }.getOrDefault(BackupManager.ImportResult.FAILED)

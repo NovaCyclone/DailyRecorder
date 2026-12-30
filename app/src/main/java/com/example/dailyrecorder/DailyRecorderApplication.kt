@@ -5,6 +5,8 @@ import android.app.Application
 import android.os.Bundle
 import com.example.dailyrecorder.alarm.ScheduleAlarmNotifier
 import com.example.dailyrecorder.alarm.ScheduleAlarmScheduler
+import com.example.dailyrecorder.data.DiaryRepository
+import com.example.dailyrecorder.data.LongNoteRepository
 import com.example.dailyrecorder.data.PresetFortunes
 import com.example.dailyrecorder.security.SecuritySession
 import com.example.dailyrecorder.security.SecurityStore
@@ -34,6 +36,14 @@ class DailyRecorderApplication : Application(), Application.ActivityLifecycleCal
         registerActivityLifecycleCallbacks(this)
         Thread {
             runCatching { ScheduleAlarmScheduler.sync(this) }
+        }.start()
+        // Enforce the recently-deleted retention even if the user never opens
+        // its category page during this process.
+        Thread {
+            runCatching {
+                DiaryRepository.from(this).purgeTrash()
+                LongNoteRepository.from(this).purgeTrash()
+            }
         }.start()
     }
 

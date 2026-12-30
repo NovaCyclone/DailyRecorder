@@ -34,6 +34,7 @@ import com.example.dailyrecorder.ui.AppearanceCards
 import com.example.dailyrecorder.ui.BackgroundUi
 import com.example.dailyrecorder.ui.BaseActivity
 import com.example.dailyrecorder.ui.CategoryUi
+import com.example.dailyrecorder.security.SecurityModule
 import com.example.dailyrecorder.security.SecuritySession
 import com.example.dailyrecorder.security.SecurityStore
 import com.example.dailyrecorder.security.SecurityWork
@@ -489,7 +490,19 @@ class LongNoteActivity : BaseActivity() {
 
     private fun deleteNote() {
         captureEditor()
-        if (repository.delete(id)) {
+        // An emptied note is auto-removed instead of going to recently deleted.
+        if (currentTitle.isBlank() && currentContent.isBlank()) {
+            repository.delete(id)
+            mode = Mode.VIEW
+            finish()
+            return
+        }
+        if (!saveContent()) {
+            Toast.makeText(this, R.string.save_failed, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val encryptTrash = SecurityStore.isTrashEncrypted(this, SecurityModule.LONG_NOTE)
+        if (repository.moveToTrash(id, encryptTrash)) {
             // Prevent onPause from saving the editor back after the files are gone.
             mode = Mode.VIEW
             finish()

@@ -110,6 +110,10 @@ class RememberRepository private constructor(private val rootDirectory: File) {
             return RememberRepository(File(baseDirectory, FOLDER_NAME))
         }
 
+        /** Opens the store at an explicit folder (backup staging / tests). */
+        fun fromDirectory(directory: File): RememberRepository =
+            RememberRepository(directory)
+
         fun newId(): String = UUID.randomUUID().toString()
     }
 
@@ -397,6 +401,173 @@ class RememberRepository private constructor(private val rootDirectory: File) {
             importedData = newDatas.size,
             addedContents = addedContents
         )
+    }
+
+    /**
+     * Merges another remember folder into this one without replacing local
+     * entries or data rows. Entries are matched by id first and then by name.
+     * Missing content fields are added to the matched entry, and all source
+     * rows whose values/counts/flags differ from a local row are appended.
+     * If the combined content fields would exceed [MAX_CONTENTS], the source
+     * entry is imported as a separate entry instead.
+     */
+    @Synchronized
+    fun mergeFromFolder(folder: File): Boolean {
+        if (!folder.isDirectory) return true
+        val source = RememberRepository(folder).readStore()
+        if (source.entries.isEmpty()) return true
+
+        val current = readStore()
+        val entries = current.entries.toMutableList()
+        val datas = current.datas.toMutableList()
+        val usedEntryIds = entries.mapTo(mutableSetOf()) { entry -> entry.id }
+        val usedDataIds = datas.mapTo(mutableSetOf()) { data -> data.id }
+        val usedContentIds = entries
+            .flatMap { entry -> entry.contents }
+            .mapTo(mutableSetOf()) { content -> content.id }
+        var changed = false
+
+        for (sourceEntry in source.entries) {
+            val sourceDatas = source.datas.filter { data -> data.entryId == sourceEntry.id }
+            val matchIndex = entries.indexOfFirst { entry -> entry.id == sourceEntry.id }
+                .takeIf { index -> index >= 0 }
+                ?: entries.indexOfFirst { entry ->
+                    entry.name.equals(sourceEntry.name.trim(), ignoreCase = true)
+                }.takeIf { index -> index >= 0 }
+
+            if (matchIndex == null) {
+                appendSourceEntry(
+                    sourceEntry,
+                    sourceDatas,
+                    entries,
+                    datas,
+                    usedEntryIds,
+                    usedDataIds,
+                    usedContentIds
+                )
+                changed = true
+                continue
+            }
+
+            val existing = entries[matchIndex]
+            val mergedContents = existing.contents.toMutableList()
+            val contentMap = mutableMapOf<String, String>()
+            var overflow = false
+            for (content in sourceEntry.contents) {
+                val matched = mergedContents.firstOrNull { current -> current.id == content.id }
+                    ?: mergedContents.firstOrNull { current ->
+                        current.name.equals(content.name.trim(), ignoreCase = true)
+                    }
+                if (matched != null) {
+                    contentMap[content.id] = matched.id
+                } else if (mergedContents.size < MAX_CONTENTS) {
+                    val newId = uniqueId(content.id, usedContentIds)
+                    usedContentIds += newId
+                    mergedContents += content.copy(id = newId)
+                    contentMap[content.id] = newId
+                } else {
+                    overflow = true
+                    break
+                }
+            }
+
+            if (overflow) {
+                appendSourceEntry(
+                    sourceEntry,
+                    sourceDatas,
+                    entries,
+                    datas,
+                    usedEntryIds,
+                    usedDataIds,
+                    usedContentIds
+                )
+                changed = true
+                continue
+            }
+
+            if (mergedContents != existing.contents) {
+                entries[matchIndex] = existing.copy(contents = mergedContents)
+                changed = true
+            }
+
+            for (data in sourceDatas) {
+                val mappedValues = data.values.mapNotNull { value ->
+                    val targetContentId = contentMap[value.contentId]
+                        ?: return@mapNotNull null
+                    RememberDataValue(contentId = targetContentId, value = value.value)
+                }
+                val candidate = data.copy(
+                    id = uniqueId(data.id, usedDataIds),
+                    entryId = existing.id,
+                    values = mappedValues
+                )
+                if (datas.none { currentData -> sameData(currentData, candidate) }) {
+                    usedDataIds += candidate.id
+                    datas += candidate
+                    changed = true
+                }
+            }
+        }
+
+        if (!changed) return true
+        return writeStore(Store(entries, datas))
+    }
+
+    private fun appendSourceEntry(
+        sourceEntry: RememberEntry,
+        sourceDatas: List<RememberData>,
+        entries: MutableList<RememberEntry>,
+        datas: MutableList<RememberData>,
+        usedEntryIds: MutableSet<String>,
+        usedDataIds: MutableSet<String>,
+        usedContentIds: MutableSet<String>
+    ) {
+        val newEntryId = uniqueId(sourceEntry.id, usedEntryIds)
+        usedEntryIds += newEntryId
+        val contentMap = mutableMapOf<String, String>()
+        val contents = sourceEntry.contents.map { content ->
+            val newContentId = uniqueId(content.id, usedContentIds)
+            usedContentIds += newContentId
+            contentMap[content.id] = newContentId
+            content.copy(id = newContentId)
+        }
+        entries += sourceEntry.copy(id = newEntryId, contents = contents)
+        sourceDatas.forEach { data ->
+            val mappedValues = data.values.mapNotNull { value ->
+                val targetContentId = contentMap[value.contentId]
+                    ?: return@mapNotNull null
+                RememberDataValue(contentId = targetContentId, value = value.value)
+            }
+            val imported = data.copy(
+                id = uniqueId(data.id, usedDataIds),
+                entryId = newEntryId,
+                values = mappedValues
+            )
+            usedDataIds += imported.id
+            datas += imported
+        }
+    }
+
+    private fun sameData(a: RememberData, b: RememberData): Boolean {
+        if (a.entryId != b.entryId) return false
+        if (a.reciteCount != b.reciteCount ||
+            a.remembered != b.remembered ||
+            a.starred != b.starred
+        ) {
+            return false
+        }
+        val aValues = a.values.associate { value -> value.contentId to value.value }
+        val bValues = b.values.associate { value -> value.contentId to value.value }
+        return aValues == bValues
+    }
+
+    private fun uniqueId(base: String, used: MutableSet<String>): String {
+        var candidate = base.trim().ifEmpty { newId() }
+        if (candidate !in used) return candidate
+        do {
+            candidate = newId()
+        } while (candidate in used)
+        return candidate
     }
 
     // ---------------------------------------------------------------------

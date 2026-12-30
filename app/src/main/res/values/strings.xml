@@ -2,7 +2,7 @@
     <string name="app_name">每日记录</string>
     <string name="diary_title">日记</string>
     <string name="diary_delete_title">删除日记</string>
-    <string name="diary_delete_message">确定删除这篇日记吗？相关图片和心情记录也会一并删除。</string>
+    <string name="diary_delete_message">确定删除这篇日记吗？它会被移到“最近删除”，30 天内可以恢复。</string>
     <string name="diary_delete_confirm">删除</string>
     <string name="diary_delete_failed">删除日记失败，请重试</string>
 
@@ -118,7 +118,7 @@
     <string name="long_note_create_failed">新建长笔记失败，请重试</string>
     <string name="long_note_open_failed">无法读取这篇长笔记</string>
     <string name="long_note_delete_title">删除长笔记</string>
-    <string name="long_note_delete_message">确定删除这篇长笔记吗？相关图片也会一并删除。</string>
+    <string name="long_note_delete_message">确定删除这篇长笔记吗？它会被移到“最近删除”，30 天内可以恢复。</string>
     <string name="long_note_delete_confirm">删除</string>
     <string name="long_note_delete_failed">删除长笔记失败，请重试</string>
     <string name="long_note_search">搜索</string>
@@ -829,7 +829,7 @@
     <string name="backup_import_failed">导入失败，请检查压缩包后重试</string>
     <string name="backup_import_empty">压缩包中没有可恢复的数据</string>
     <string name="backup_import_mode_title">导入备份</string>
-    <string name="backup_import_mode_message">覆盖：用压缩包替换应用内的日记、长笔记、记账、日程、足迹、重要事件和抽签。\n共存：日记合并，重要事件与现有数据合并保留，其余数据导入；日记内容冲突时导入日记保存到长笔记，两边的重要事件都保留在当天日记上。</string>
+    <string name="backup_import_mode_message">覆盖：用压缩包替换应用内数据。\n共存：日记、重要事件、记账、日程、足迹/打卡/路线、记背、抽签按内容合并（相同跳过、不同保留）；长笔记的活动内容替换；最近删除不共存导入；日记冲突保存为长笔记；同一时间的不同闹钟只保留应用内的。</string>
     <string name="backup_import_overwrite">覆盖导入</string>
     <string name="backup_import_merge">共存导入</string>
     <string name="backup_conflict_note_title">备份日记 · %1$s</string>
@@ -1090,7 +1090,7 @@
     <string name="security_key_missing">无法解密这篇日记，请在“设置 → 密码”中从备份恢复密钥</string>
     <string name="security_restore_replace_title">替换当前加密密钥？</string>
     <string name="security_restore_replace_message">当前设备已有加密密钥。恢复备份密钥后，不在该备份中的加密日记将无法读取。</string>
-    <string name="security_pin_remove_blocked">请先取消所有日记锁定和功能密码</string>
+    <string name="security_pin_remove_blocked">请先取消所有日记锁定、隐藏分类、最近删除加密和功能密码</string>
     <string name="security_pin_remove_title">移除密码</string>
     <string name="security_pin_remove_message">移除后，已上锁或隐藏的日记将无法再解密。请先取消这些日记的锁定。</string>
     <string name="security_schedule_widget_locked">日程已锁定</string>
@@ -1157,4 +1157,44 @@
     <string name="recovery_need_new_answer">修改问题后需要填写新答案</string>
     <string name="recovery_need_pin">请先设置密码</string>
     <string name="recovery_save_failed">保存失败，请重试</string>
+
+    <!-- Recently deleted / hidden categories -->
+    <string name="recently_deleted">最近删除</string>
+    <plurals name="recently_deleted_count">
+        <item quantity="other">%1$d 项</item>
+    </plurals>
+    <string name="note_category_hidden">隐藏分类</string>
+    <string name="note_category_hidden_hint">隐藏后，该分类的内容会单独显示在隐藏页；在分类页点开该分类需要输入密码。</string>
+    <string name="note_category_hide_need_pin">请先在“设置 → 密码”中设置密码</string>
+    <string name="security_category_locked_title">隐藏分类</string>
+    <string name="security_category_locked_subtitle">输入密码查看该分类的全部内容</string>
+    <string name="security_trash_locked_title">最近删除已加密</string>
+    <string name="security_trash_locked_subtitle">输入密码查看最近删除的内容</string>
+    <string name="security_trash_title">最近删除加密</string>
+    <string name="security_trash_hint">开启后，删除的日记和长笔记会加密保存，并需要密码才能进入最近删除。隐藏或上锁的条目始终保持加密。</string>
+    <string name="security_trash_diary_title">加密日记的最近删除</string>
+    <string name="security_trash_diary_hint">开启后，删除的日记会加密保存，并需要密码才能进入日记的最近删除。</string>
+    <string name="security_trash_long_note_title">加密长笔记的最近删除</string>
+    <string name="security_trash_long_note_hint">开启后，删除的长笔记会加密保存，并需要密码才能进入长笔记的最近删除。</string>
+    <string name="trash_empty_title">最近删除是空的</string>
+    <string name="trash_empty_subtitle">删除的日记和长笔记会保存在这里，%1$d 天内可以恢复。</string>
+    <string name="trash_restore">恢复</string>
+    <string name="trash_deleted_at">%1$s · %2$s 删除</string>
+    <string name="trash_remaining_days_diary">删日记有%1$d天冷静期，剩余%2$d天</string>
+    <string name="trash_remaining_days_note">删长笔记有%1$d天冷静期，剩余%2$d天</string>
+    <string name="trash_restore_date_conflict">该日期已有日记，请先处理现有日记</string>
+    <string name="trash_restore_id_conflict">恢复失败，该长笔记已存在</string>
+    <string name="trash_restore_failed">恢复失败，请重试</string>
+    <string name="trash_restored">已恢复</string>
+    <string name="security_trash_enabled">已加密最近删除</string>
+    <string name="security_trash_disabled">已取消最近删除加密</string>
+    <string name="security_trash_change_failed">更新失败，请重试</string>
+    <string name="trash_edit_title">编辑最近删除</string>
+    <string name="trash_edit_encrypt">加密最近删除</string>
+    <string name="trash_edit_retention">删除的内容会保留 %1$d 天，到期后永久删除。</string>
+    <string name="security_trash_need_pin">请先在“设置 → 密码”中设置密码</string>
+    <string name="backup_merge_trash_title">备份包含“最近删除”</string>
+    <string name="backup_merge_trash_message">备份中的“最近删除”文件不会被共存导入；如果想要查看备份的删除文件，建议先存档，再“覆盖导入”你的备份，之后可以正常恢复备份里的删除文件。</string>
+    <string name="backup_merge_trash_cancel">取消导入</string>
+    <string name="backup_merge_trash_continue">继续导入</string>
 </resources>

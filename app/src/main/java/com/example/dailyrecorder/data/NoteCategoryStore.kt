@@ -15,7 +15,8 @@ import java.util.UUID
 data class NoteCategory(
     val id: String,
     val name: String,
-    val color: Int? = null
+    val color: Int? = null,
+    val hidden: Boolean = false
 )
 
 /**
@@ -53,9 +54,13 @@ data class NoteCategoryRef(
  * <root>/categories.txt
  * <id>|<name>
  * <id>|<name>|#FF415D4F
+ * <id>|<name>||1
  * ```
  *
  * The line order is the display order. A missing color means "automatic".
+ * The optional fourth field marks the category as hidden; hidden categories
+ * keep their row on the category page but are only opened with the PIN, and
+ * their entries are listed on the hidden page.
  * The registry is a plain text file next to the entries, so it travels with
  * the folder in a backup.
  */
@@ -189,6 +194,34 @@ class NoteCategoryStore(private val rootDirectory: File) {
         return save(updated)
     }
 
+    /** Marks a category as hidden (only visible after the PIN on its entries). */
+    @Synchronized
+    fun setHidden(id: String, hidden: Boolean): Boolean {
+        val categories = categories()
+        val index = categories.indexOfFirst { category -> category.id == id }
+        if (index < 0) return false
+        if (categories[index].hidden == hidden) return true
+        val updated = categories.toMutableList()
+        updated[index] = updated[index].copy(hidden = hidden)
+        return save(updated)
+    }
+
+    /** Updates the name, color and hidden flag of one category in one write. */
+    @Synchronized
+    fun update(id: String, name: String, color: Int?, hidden: Boolean): Boolean {
+        val categories = categories()
+        val index = categories.indexOfFirst { category -> category.id == id }
+        if (index < 0) return false
+        if (checkName(name, exceptId = id) != null) return false
+        val updated = categories.toMutableList()
+        updated[index] = updated[index].copy(
+            name = name.trim(),
+            color = normalizeColor(color),
+            hidden = hidden
+        )
+        return save(updated)
+    }
+
     @Synchronized
     fun remove(id: String): Boolean {
         val categories = categories()
@@ -231,7 +264,10 @@ class NoteCategoryStore(private val rootDirectory: File) {
             ?.removePrefix("#")
             ?.toLongOrNull(16)
             ?.toInt()
-        return NoteCategory(id = id, name = name, color = color)
+        val hidden = fields.getOrNull(3)?.trim()?.let { value ->
+            value == "1" || value.equals("true", ignoreCase = true)
+        } ?: false
+        return NoteCategory(id = id, name = name, color = color, hidden = hidden)
     }
 
     private fun save(categories: List<NoteCategory>): Boolean = runCatching {
@@ -244,6 +280,10 @@ class NoteCategoryStore(private val rootDirectory: File) {
                 category.color?.let { color ->
                     append('|')
                     append(String.format(Locale.US, "#%08X", color))
+                }
+                if (category.hidden) {
+                    if (category.color == null) append('|')
+                    append("|1")
                 }
             }
         }

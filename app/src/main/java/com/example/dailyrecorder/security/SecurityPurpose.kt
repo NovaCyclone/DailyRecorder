@@ -6,5 +6,7 @@ enum class SecurityPurpose {
     MODULE,
     DIARY,
     LONG_NOTE,
-    HIDDEN
+    HIDDEN,
+    CATEGORY,
+    TRASH
 }

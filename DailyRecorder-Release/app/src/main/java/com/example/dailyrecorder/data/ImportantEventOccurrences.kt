@@ -14,15 +14,17 @@ object ImportantEventOccurrences {
     fun diaryEntries(
         eventId: String,
         diaryRepository: DiaryRepository,
-        importantEventRepository: ImportantEventRepository
+        importantEventRepository: ImportantEventRepository,
+        hiddenCategoryIds: Set<String> = emptySet()
     ): List<DiaryEntry> {
         val instanceIds = instanceIdsFor(eventId, importantEventRepository)
         if (instanceIds.isEmpty()) return emptyList()
 
         return diaryRepository.listEntries().filter { entry ->
-            diaryRepository.readTags(entry.date).any { tag ->
-                tag is DiaryTag.ImportantEvent && tag.instanceId in instanceIds
-            }
+            entry.category?.id !in hiddenCategoryIds &&
+                diaryRepository.readTags(entry.date).any { tag ->
+                    tag is DiaryTag.ImportantEvent && tag.instanceId in instanceIds
+                }
         }
     }
 
@@ -30,16 +32,18 @@ object ImportantEventOccurrences {
     fun diaryDates(
         eventId: String,
         diaryRepository: DiaryRepository,
-        importantEventRepository: ImportantEventRepository
+        importantEventRepository: ImportantEventRepository,
+        hiddenCategoryIds: Set<String> = emptySet()
     ): Set<String> {
         val instanceIds = instanceIdsFor(eventId, importantEventRepository)
         if (instanceIds.isEmpty()) return emptySet()
 
         return diaryRepository.listDates()
             .filterTo(mutableSetOf()) { date ->
-                diaryRepository.readTags(date).any { tag ->
-                    tag is DiaryTag.ImportantEvent && tag.instanceId in instanceIds
-                }
+                diaryRepository.readCategory(date)?.id !in hiddenCategoryIds &&
+                    diaryRepository.readTags(date).any { tag ->
+                        tag is DiaryTag.ImportantEvent && tag.instanceId in instanceIds
+                    }
             }
     }
 

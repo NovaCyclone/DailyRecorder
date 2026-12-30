@@ -269,6 +269,53 @@ class AccountingRepository(private val rootDirectory: File) {
             ?: emptyList()
     }
 
+    /**
+     * Adds every row and category of another accounting folder without
+     * overwriting the local ones. Identical rows (same date, name, amount and
+     * category) are not duplicated; all other rows are kept side by side.
+     */
+    @Synchronized
+    fun mergeFromFolder(folder: File): Boolean {
+        if (!folder.isDirectory) return true
+        val source = AccountingRepository(folder)
+        val incomingByMonth = linkedMapOf<String, List<AccountingEntry>>()
+        source.monthFiles().forEach { file ->
+            val month = file.nameWithoutExtension
+            val entries = source.listEntries(month)
+            if (entries.isNotEmpty()) incomingByMonth[month] = entries
+        }
+
+        val currentCategories = readCategories()
+        val incomingCategories = source.readCategories() +
+            incomingByMonth.values.flatten().map { entry -> entry.category }
+        val addedCategories = incomingCategories.filterNot { name ->
+            name.isBlank() ||
+                name.equals(DEFAULT_CATEGORY, ignoreCase = true) ||
+                currentCategories.any { existing -> existing.equals(name, ignoreCase = true) }
+        }.distinctBy { name -> name.lowercase() }
+        if (addedCategories.isNotEmpty() &&
+            !saveCategories(currentCategories + addedCategories)
+        ) {
+            return false
+        }
+
+        for ((month, incoming) in incomingByMonth) {
+            val existing = listEntries(month)
+            val additions = incoming.filterNot { candidate ->
+                existing.any { current -> sameEntry(current, candidate) }
+            }
+            if (additions.isEmpty()) continue
+            if (!save(month, existing + additions)) return false
+        }
+        return true
+    }
+
+    private fun sameEntry(a: AccountingEntry, b: AccountingEntry): Boolean =
+        a.name == b.name &&
+            a.amount == b.amount &&
+            a.category == b.category &&
+            a.date == b.date
+
     /** Deletes the whole month's table. */
     @Synchronized
     fun deleteMonth(month: String): Boolean = runCatching {
